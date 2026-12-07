@@ -265,6 +265,14 @@ export function completaDaAnalisi(off, a, ripartizione = { F1: 0.33, F2: 0.31, F
     if (g) off.prezzoSmc = g.v;
   }
   if (a.natura?.startsWith("fisso")) off.tipoPrezzo = "fisso";
+  // Prezzo fisso e CTE che non dice nulla sulle perdite di rete: per prudenza si conta il caso peggiore (+10%)
+  if (off.fornitura === "LUCE") {
+    off.perditeDichiarate = !!(off.perditeDichiarate || a.perdite);
+    if (!off.perditeDichiarate && off.tipoPrezzo === "fisso") {
+      off.perdite = "tutto";
+      if (!note.some((n) => n.includes("perdite di rete: per prudenza"))) note.push("La CTE non dice se il prezzo comprende le perdite di rete: per prudenza conto +10% sui kWh (caso peggiore).");
+    }
+  }
   const q = a.sezioni.quota?.voci || [];
   const qa = q.find((v) => v.u === "€/anno")?.v ?? (q.find((v) => v.u === "€/mese") ? q.find((v) => v.u === "€/mese").v * 12 : null);
   if (qa != null) off.quotaFissaAnnua = qa;

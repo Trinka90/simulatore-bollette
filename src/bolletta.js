@@ -307,6 +307,7 @@ function bollettaLuce(off, per, k, cons, u, annuo, ctx, scenario) {
   const sc = sconti(off, k, a, m, mesi, q, cons, u, annuo, vendVol, regolate, note);
   for (const s of sc.filter((x) => x.iva)) add("vendita", `Sconto: ${s.nome}`, 1, "", s.importo, s.importo);
 
+  r.energia = vendVol; // prezzo dell'energia (indice e/o prezzo del venditore) con le perdite di rete
   const imponibile = r.voci.reduce((s, v) => s + v.importo, 0);
   add("iva", `IVA ${Math.round(iva * 100)}%`, imponibile, "€", iva, imponibile * iva, null);
   for (const s of sc.filter((x) => !x.iva)) add("altro", `Sconto non soggetto a IVA: ${s.nome}`, 1, "", s.importo, s.importo, null);
@@ -435,7 +436,23 @@ export function riepilogoOfferta(off, u, ctx, conScenari = true) {
   out.mesiSimulati = centrale.filter((x) => x.simulato).length;
   out.avvisi = [...new Set(centrale.flatMap((x) => x.risultato.avvisi))];
   out.sp = scontiEPenali(off, centrale, u);
+  if (off.forn === "LUCE") {
+    const kwh = centrale.reduce((s, x) => s + x.consumo, 0);
+    out.prezzoEnergia = kwh ? centrale.reduce((s, x) => s + (x.risultato.energia || 0), 0) / kwh : null;
+    out.perdite = statoPerdite(off);
+  }
   return out;
+}
+
+/** Come sono trattate le perdite di rete (10% in bassa tensione) nel prezzo dell'energia. */
+export function statoPerdite(off) {
+  if (off.forn !== "LUCE") return null;
+  if (eVariabile(off)) return { chiave: "indice", breve: "PUN +10% perdite", testo: "Le perdite di rete (10%) si aggiungono al PUN; lo spread le comprende già (regole del Portale ARERA)." };
+  if (off.perditeNonDichiarate) return { chiave: "non-dichiarate", breve: "perdite non dichiarate: +10%", testo: "La CTE non dice se il prezzo comprende le perdite di rete: per prudenza è calcolato con +10% sui kWh (caso peggiore)." };
+  if (off.perditeIncluse === false) return { chiave: "escluse", breve: "+10% perdite", testo: "Il prezzo non comprende le perdite di rete: si paga su kWh consumati +10%." };
+  return off.mia
+    ? { chiave: "comprese", breve: "perdite comprese", testo: "Il prezzo comprende già le perdite di rete (dalla CTE)." }
+    : { chiave: "comprese", breve: "perdite comprese", testo: "Il prezzo comprende già le perdite di rete: sul Portale ARERA i venditori devono pubblicarlo così." };
 }
 
 /** Una bolletta qualsiasi: periodo e consumi scelti dall'utente (es. "800 kWh in due mesi"). */
@@ -470,7 +487,7 @@ export function daCte(o) {
   const disp = luce ? (o.cdispd === "arera" || o.cdispd == null ? [{ c: "14", v: null }] : [{ c: "99", v: Number(o.cdispd) }]) : [];
   return {
     id: o.id, mia: true, venditore: o.fornitore || "Fornitore non indicato", nome: o.nome || "La mia offerta", forn: o.fornitura,
-    tipo: variab ? "variabile" : "fisso", fasce, perditeIncluse: o.perdite !== "tutto", tetto: o.prezzoMax ?? null,
+    tipo: variab ? "variabile" : "fisso", fasce, perditeIncluse: o.perdite !== "tutto", perditeNonDichiarate: !variab && o.perdite === "tutto" && o.perditeDichiarate === false, perditeFonte: "cte", tetto: o.prezzoMax ?? null,
     idx: variab ? [{ c: luce ? "12" : "14", k: null }] : [], disp, reg: [], comp, sc: [],
     cond: (o.penali || []).map((d) => ({ t: "05", d, lim: false })), garanzie: o.deposito || "", serv: o.serviziOpzionali || [], att: [], canali: [], pag: [],
     singola: true, res: "T", zone: null, cons: null, pot: null, durata: null, dal: null, al: null,

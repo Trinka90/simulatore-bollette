@@ -133,3 +133,23 @@ test("confronto con il motore indipendente (verificato sul Portale): offerte del
   assert.ok(n > 400, `offerte confrontate: ${n}`);
   assert.deepEqual(fuori, []);
 });
+
+test("perdite di rete: prezzo dell'energia effettivo e stato per la classifica", async () => {
+  const { statoPerdite } = await import("../src/bolletta.js");
+  const { analizza, bozzaOfferta } = await import("../src/cte.js");
+  const { daCte } = await import("../src/bolletta.js");
+  const base = { id: "p", forn: "LUCE", tipo: "fisso", fasce: "01", idx: [], disp: [], reg: [], cond: [], sc: [],
+    comp: [{ n: "Prezzo", m: "04", p: [{ f: "01", pr: 0.11, u: "03" }] }] };
+  const u = { ...milano, luce: { potenzaKw: 3, annuo: 1200, mesi: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, 100])), canoneRai: false } };
+  const incl = riepilogoOfferta({ ...base, perditeIncluse: true }, u, ctx, false);
+  const escl = riepilogoOfferta({ ...base, perditeIncluse: false }, u, ctx, false);
+  vicino(incl.prezzoEnergia, 0.11, 1e-6, "comprese");
+  vicino(escl.prezzoEnergia, 0.11 * (1 + (ctx.E.lambda ?? 0.1)), 1e-6, "escluse");
+  assert.ok(escl.centrale > incl.centrale, "con le perdite escluse l'offerta costa di più e scende in classifica");
+  assert.equal(statoPerdite({ ...base, perditeIncluse: true }).chiave, "comprese");
+  // CTE a prezzo fisso che non parla di perdite: caso peggiore
+  const nd = daCte({ id: "c", ...bozzaOfferta(analizza("Offerta luce prezzo fisso F0 0,11 €/kWh. Costo fisso anno 60,00 €/anno. Durata 12 mesi."), "x.pdf") });
+  assert.equal(statoPerdite(nd).chiave, "non-dichiarate");
+  const d = daCte({ id: "c", ...bozzaOfferta(analizza("Offerta luce prezzo fisso F0 0,11 €/kWh. Il Prezzo Luce è comprensivo delle perdite di rete. Costo fisso anno 60,00 €/anno."), "x.pdf") });
+  assert.equal(statoPerdite(d).chiave, "comprese");
+});

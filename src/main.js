@@ -1,6 +1,6 @@
 import * as pdfjs from "pdfjs-dist";
 import { analizza, bozzaOfferta, testoPdf } from "./cte.js";
-import { contesto, simulaOfferta, totaleMesi, riepilogoOfferta, bollettaPersonalizzata, consumiMensili, daCte, eVariabile, offertaSTG, scontiEPenali } from "./bolletta.js";
+import { contesto, simulaOfferta, totaleMesi, riepilogoOfferta, bollettaPersonalizzata, consumiMensili, daCte, eVariabile, offertaSTG, scontiEPenali, statoPerdite } from "./bolletta.js";
 import { aggiornaCatalogo, filtra, classifica, classificaDual, scadenza, SITUAZIONI } from "./catalogo.js";
 import { scaricaTesto, salvaCatalogo, caricaCatalogo, catalogoIniziale, nativo } from "./archivio.js";
 import { isoGiorno, urlCompleto } from "./opendata.js";
@@ -328,6 +328,11 @@ function badgeFornitore(o) {
   return `<span class="forn ${o.cat}">${ETICHETTE[o.cat || "piccolo"].breve}</span>`;
 }
 /** Pillole: al massimo 3, prima i vantaggi inclusi, poi le attenzioni. */
+/** Prezzo dell'energia al kWh con le perdite di rete e come sono trattate (solo luce). */
+function energiaTxt(prezzo, st) {
+  if (!st || prezzo == null) return "";
+  return ` · energia <b>${nf(prezzo, 4)} €/kWh</b> <span class="${st.chiave === "non-dichiarate" ? "bad" : ""}">(${h(st.breve)})</span>`;
+}
 function pillole(r, max = 3) {
   const cp = r.cp || [], out = [];
   const inclusi = r.sp?.totApplicati > 0.005 ? [`<span class="pill save">✓ Sconti inclusi −${eur(r.sp.totApplicati, 0)}</span>`] : [];
@@ -411,6 +416,7 @@ async function vistaOfferte() {
     html += `<section class="best" data-det="${h(o.id)}" role="button"><div class="best-l">La più conveniente per te</div>
       <div class="row sp"><div class="min0"><div class="vend">${h(o.venditore)} ${badgeFornitore(o)}</div><div class="nome">${h(o.nome)}</div></div>
         <div class="price"><div class="tot">${eur(migliore.centrale, 0)}</div><div class="sub">all'anno · ${eur(migliore.centrale / 12, 0)}/mese</div></div></div>
+      ${migliore.perdite ? `<div class="small mut">${energiaTxt(migliore.prezzoEnergia, migliore.perdite).slice(3)}</div>` : ""}
       ${pillole(migliore, 4)}${conf}<div class="vedi">Vedi bollette, sconti e condizioni ›</div></section>`;
   }
 
@@ -430,7 +436,7 @@ async function vistaOfferte() {
     html += `<article class="offer ${o.mia ? "mia" : ""}" data-det="${h(o.id)}" role="button">
       <div class="row sp testa"><div class="min0"><div class="vend">${h(o.venditore)} ${badgeFornitore(o)}</div><div class="nome">${h(o.nome)}</div></div>
         <div class="price"><div class="tot">${eur(r.centrale, 0)}</div><div class="sub">${r.centrale >= best ? "+" + eur(r.centrale - best, 0) : "−" + eur(best - r.centrale, 0)} vs migliore</div></div></div>
-      <div class="riga small mut">${S.forn === "LUCE" && !o.stg && stgR ? vsSTG(r.centrale, stgR) + " · " : ""}${eVariabile(o) ? "Variabile" : "Fisso"} · ${nf(r.costoMedio, 3)} €/${unita} tutto compreso · ${pos}° posto${sc ? (sc.giorni < 0 ? ` · <b class="bad">scaduta</b>` : sc.giorni <= 7 ? ` · <b class="bad">firma entro ${dataIt(sc.al)}</b>` : "") : ""}</div>
+      <div class="riga small mut">${S.forn === "LUCE" && !o.stg && stgR ? vsSTG(r.centrale, stgR) + " · " : ""}${eVariabile(o) ? "Variabile" : "Fisso"} · ${nf(r.costoMedio, 3)} €/${unita} tutto compreso${energiaTxt(r.prezzoEnergia, r.perdite)} · ${pos}° posto${sc ? (sc.giorni < 0 ? ` · <b class="bad">scaduta</b>` : sc.giorni <= 7 ? ` · <b class="bad">firma entro ${dataIt(sc.al)}</b>` : "") : ""}</div>
       ${pillole(r)}</article>`;
   }
   if (lista.length > S.quante) html += `<button class="btn sec full" id="altre">Mostra altre offerte</button>`;
@@ -550,6 +556,8 @@ function vistaDettaglio(id, scenario = "centrale") {
     <section class="hero"><div class="vend">${h(o.venditore)} ${badgeFornitore(o)}</div><h2>${h(o.nome)}</h2>
       <div class="big-tot">${eur(tot, 0)}<span> all'anno · ${eur(tot / 12, 0)} al mese</span></div>
       <div class="small mut">${eVariabile(o) ? "Prezzo variabile" : "Prezzo fisso"} · ${nf((tot - altro) / cons, 3)} €/${unita} tutto compreso${pos >= 0 ? ` · ${pos + 1}° su ${R.lista.length}` : ""}${best && pos > 0 && !o.mia ? ` · +${eur(R.lista[pos].centrale - best.centrale, 0)} rispetto alla migliore` : ""}</div>
+      ${o.forn === "LUCE" && !o.stg ? (() => { const st = statoPerdite(o), pe = mesi.reduce((a, m) => a + (m.risultato.energia || 0), 0) / cons;
+        return st ? `<div class="small" style="margin-top:6px">Prezzo dell'energia con le perdite di rete: <b>${nf(pe, 4)} €/kWh</b>. <span class="${st.chiave === "non-dichiarate" ? "bad" : "mut"}">${h(st.testo)}</span></div>` : ""; })() : ""}
       ${o.forn === "LUCE" && !o.stg && rifSTG() ? (() => { const st = rifSTG(); const sg = soglie(curva(o, st.offerta, u, ctx)); return `<div class="conf"><span>rispetto a STG ${h(gestoreSTG())} (${eur(st.centrale, 0)}/anno)</span><b class="${tot < st.centrale ? "ok" : "bad"}">${tot < st.centrale ? "risparmi " + eur(st.centrale - tot, 0) + "/anno" : "costa " + eur(tot - st.centrale, 0) + " in più"}</b></div>
         <div class="small mut">Rispetto all'STG ${h(fraseSoglie(sg))} all'anno.</div>`; })() : ""}
       ${scen.length > 1 ? `<div class="seg" style="margin:12px 0 4px">${scen.map((s) => `<button data-sc="${s}" class="${s === scenario ? "on" : ""}">${{ basso: "Mercato in calo", centrale: "Prezzi stabili", alto: "Mercato in rialzo" }[s]}<br><b>${eur(totaleMesi(ris[s]), 0)}</b></button>`).join("")}</div>

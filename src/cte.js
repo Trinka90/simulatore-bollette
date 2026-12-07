@@ -115,7 +115,7 @@ export function analizza(testoGrezzo) {
   if (dur) note.push(`Prezzo valido per ${dur[1]} mesi.`);
   if (/sconto|bonus/i.test(t)) note.push("La CTE cita sconti o bonus: non sono inclusi nel calcolo (spesso dipendono da domiciliazione o bolletta online).");
   if (!Object.keys(campi).length) avvisi.push("Nessun prezzo riconosciuto nel PDF.");
-  return { tipo, indicizzata, campi, info, avvisi, perdite, note };
+  return { tipo, indicizzata, campi, info, avvisi, perdite, perditeDichiarate: /perdite/i.test(t), note };
 }
 
 /** Converte il risultato dell'analisi in un'offerta (bozza da confermare). */
@@ -132,7 +132,11 @@ export function bozzaOfferta(an, nomeFile = "") {
     if (c("F23") != null) prezzi = { F1: c("F1"), F23: c("F23") };
     else if (c("F2") != null) prezzi = { F1: c("F1"), F2: c("F2"), F3: c("F3") };
     else prezzi = { F0: c("F0") ?? c("spread") ?? null };
-    Object.assign(off, { prezzi, perdite: an.perdite || (an.indicizzata ? "indice" : "nessuna"), prezzoMax: c("prezzoMax") ?? null, cdispd: "arera", altriKwh: 0 });
+    Object.assign(off, { prezzi, perdite: an.perdite || (an.indicizzata ? "indice" : "nessuna"), perditeDichiarate: !!an.perditeDichiarate, prezzoMax: c("prezzoMax") ?? null, cdispd: "arera", altriKwh: 0 });
+    if (!an.indicizzata && !an.perditeDichiarate) {
+      off.perdite = "tutto";
+      off.note.push("La CTE non dice se il prezzo comprende le perdite di rete: per prudenza conto +10% sui kWh (caso peggiore).");
+    }
   } else {
     Object.assign(off, { prezzoSmc: c("prezzo") ?? c("spread") ?? null, altriSmc: 0 });
   }
