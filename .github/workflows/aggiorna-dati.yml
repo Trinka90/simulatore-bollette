@@ -1,0 +1,43 @@
+name: Aggiorna dati
+
+# Ogni giorno controlla se GME e ARERA hanno pubblicato i valori del mese chiuso
+# (PUN per fascia, gas) e il TTF per i mesi futuri. Se c'è qualcosa di nuovo e i test
+# sulle bollette reali passano, aggiorna data/dati.json: l'app lo scarica all'apertura.
+# Se una fonte manca da troppi giorni il workflow fallisce e GitHub manda un'email.
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aggiorna-dati
+  cancel-in-progress: false
+
+jobs:
+  aggiorna:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Scarica gli indici pubblicati
+        run: node scripts/aggiorna-indici.mjs data/dati.json
+      - name: Test sulle bollette reali con i dati nuovi
+        run: npm test
+      - name: Salva i dati nuovi
+        run: |
+          if git diff --quiet data/dati.json; then echo "Nessun dato nuovo"; exit 0; fi
+          git config user.name "aggiornamento-dati"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/dati.json
+          git commit -m "Dati: indici aggiornati in automatico ($(date -u +%F))"
+          git push
+      - name: Avvisi
+        run: |
+          if [ -s avvisi.txt ]; then echo "::error::$(tr '\n' ' ' < avvisi.txt)"; exit 1; fi

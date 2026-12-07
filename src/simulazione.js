@@ -49,7 +49,7 @@ export function punMese(indici, a, m, scenario) {
 
 export function psvMese(indici, a, m, scenario) {
   const serie = indici.psv.mesi, k = ym(a, m);
-  if (serie[k] != null) return ap("PSV", serie[k], "€/Smc", "REALE", "media mensile");
+  if (serie[k] != null) return ap("PSV", serie[k], "€/Smc", "REALE", indici.psv.fonte_mesi?.[k] || "media mensile");
   const met = indici.metodo_simulazione, molt = met.scenari[scenario];
   return ap("PSV", met.psv_centrale * molt, "€/Smc", "SIMULATO",
     `stima da futures TTF (${met.psv_centrale}) × ${molt} - scenario ${scenario}`);

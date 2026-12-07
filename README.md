@@ -75,8 +75,18 @@ gas 99,8% entro l'1%; le differenze restanti sono motivate (Peak/OffPeak contati
 
 ## Dati di mercato (`data/dati.json`)
 PUN e PSV mensili, metodo di simulazione dei mesi futuri, aliquote gas per regione, CCR/PPE e la copia di
-riserva dei parametri ARERA. Per aggiungere il mese chiuso: modifica il file su GitHub e aggiungi il valore in
-`indici.pun.mesi` e `indici.psv.mesi`; l'app lo scarica alla prima apertura.
+riserva dei parametri ARERA. L'app lo scarica a ogni apertura.
+
+**Aggiornamento automatico** (workflow *Aggiorna dati*, ogni giorno alle 8 circa, `scripts/aggiorna-indici.mjs`):
+- **PUN per fascia** del mese chiuso dal PDF ufficiale GME «Prezzo medio di acquisto per fasce orarie»; F0 e F23 pesati sulle ore.
+- **Gas** del mese chiuso: media mensile dell'IG Index GME dal Bollettino di vigilanza energetica ARERA. Il valore è accettato
+  solo se il PUN dello stesso bollettino coincide con quello GME (così un'etichetta del mese sbagliata viene scartata).
+- **Gas dei mesi futuri**: ultimo TTF del bollettino + 2 €/MWh, aggiornato se cambia di oltre il 3%.
+- Un mese già presente non viene mai riscritto. Prima di salvare rilancia i test sulle bollette reali.
+- Se una fonte manca da oltre 8-12 giorni dalla fine del mese, il workflow fallisce e GitHub manda un'email.
+
+Restano a mano: dispacciamento e sbilanciamento del mercato libero (non hanno una fonte pubblica mensile, si usa l'ultimo
+valore letto in bolletta). Le tariffe di rete e gli oneri ARERA arrivano già ogni giorno dal Portale Offerte.
 
 ## Sviluppo
 ```
