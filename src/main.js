@@ -1088,7 +1088,7 @@ function vistaCte() {
   const v = $("#vista");
   let html = sezioneBollette() + sezioneAltri() + `<h2>Le CTE</h2><p class="small mut" style="margin-top:0">Hai una CTE che non trovi nell'elenco, o vuoi confrontare la tua offerta attuale?
     Caricala: la confronto con tutte le offerte del Portale, con le stesse regole e gli stessi consumi.</p>
-    <div class="row"><button class="btn" id="addPdf">📄 Carica CTE (PDF)</button><button class="btn sec" id="addMan">Inserisci a mano</button></div>
+    <div class="row"><button class="btn" id="addPdf">📄 Carica CTE o contratto (PDF)</button><button class="btn sec" id="addMan">Inserisci a mano</button></div>
     <p class="small mut">Puoi selezionare più PDF insieme. Il PDF viene letto sul telefono, senza inviarlo a nessuno.</p>`;
   for (const tipo of ["LUCE", "GAS"]) {
     const lista = S.cte.filter((o) => o.fornitura === tipo);
@@ -1229,11 +1229,11 @@ function vistaAnalisiCte(id, indietro = () => vai("cte")) {
 }
 
 function vistaImport() {
-  $("#titolo").textContent = "CTE lette";
+  $("#titolo").textContent = "Documenti letti";
   let html = "";
   for (const es of esitiImport) {
     if (es.illeggibile) {
-      html += `<div class="card"><b>✕ ${h(es.file)}</b><div class="small mut">Non riesco a leggere questo PDF: probabilmente è una scansione (un'immagine) o non è una CTE.</div></div>`;
+      html += `<div class="card"><b>✕ ${h(es.file)}</b><div class="small mut">Non riesco a leggere questo PDF: probabilmente è una scansione (un'immagine) o non contiene le condizioni economiche (CTE).</div></div>`;
       continue;
     }
     const o = S.cte.find((x) => x.id === es.id);
@@ -1242,6 +1242,11 @@ function vistaImport() {
     const tipo = o.tipoPrezzo === "indicizzato" ? badge("VARIABILE", "var") : badge("PREZZO FISSO", "reale");
     html += `<div class="card"><div class="row sp"><b class="grow">${manca.length ? "⚠" : "✓"} ${h(o.fornitore || "Fornitore non indicato")}</b>
       <span>${o.fornitura === "LUCE" ? "Luce" : "Gas"} ${tipo}</span></div><div class="small">${h(o.nome)}</div>`;
+    if (o.contrattoFirmato) {
+      const att = S.attuale[o.fornitura]?.tipo === "cte" && S.attuale[o.fornitura].id === o.id;
+      html += `<div class="small" style="margin-top:6px">📝 <b>Contratto firmato il ${h(o.contrattoFirmato)}</b>: ho letto le condizioni economiche che contiene.</div>
+        ${att ? `<div class="small ok">✓ È la tua offerta attuale: la confronto con tutte le altre.</div>` : `<button class="btn mini" data-att="${o.id}" style="margin-top:6px">È la mia fornitura attuale</button>`}`;
+    }
     if (o.analisi) html += `<div class="small" style="margin-top:6px">${h(o.analisi.riassunto)}</div><button class="btn sec mini" data-ana="${o.id}" style="margin-top:6px">Leggi cosa contiene, voce per voce ›</button>`;
     if (!manca.length) html += `<div class="small mut">${h(descrCte(o))}</div>`;
     else {
@@ -1253,6 +1258,12 @@ function vistaImport() {
   html += `<button class="btn full" id="impFine">Vai al confronto</button>`;
   $("#vista").innerHTML = html;
   $$("[data-ana]").forEach((b) => (b.onclick = () => vistaAnalisiCte(b.dataset.ana, vistaImport)));
+  $$("[data-att]").forEach((b) => (b.onclick = () => {
+    const o = S.cte.find((x) => x.id === b.dataset.att);
+    if (!o) return;
+    S.attuale[o.fornitura] = { tipo: "cte", id: o.id }; salva(); cache.clear();
+    toast("Impostata come tua offerta attuale"); vistaImport();
+  }));
   window.scrollTo(0, 0);
   $("#impFine").onclick = () => {
     for (const i of $$("[data-manca]")) {

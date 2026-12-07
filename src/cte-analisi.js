@@ -50,7 +50,7 @@ const unita = (u) => {
   if (/\+iva/i.test(u)) return /mese/i.test(u) ? "€/mese+IVA" : "€+IVA";
   if (/^euro$/i.test(u)) return "€";
   if (/^€(al|ogni|per)mese$/i.test(u)) return "€/mese";
-  return u.replace(/\/(?:POD|PDR|PdP|punto[^/]*|cliente)\//i, "/").replace(/€\/S?mc/i, "€/Smc");
+  return u.replace(/\/(?:POD|PDR|PdP|punto[^/]*|cliente)\//i, "/").replace(/€\/S?mc/i, "€/Smc").replace(/\/(anno|mese)$/i, (_, x) => "/" + x.toLowerCase());
 };
 
 // boilerplate obbligatorio ARERA sul rischio prezzo fisso/variabile: non descrive l'offerta
@@ -116,6 +116,8 @@ export function analisiCompleta(testoGrezzo, catalogo = []) {
       if (IGNORA.test(intorno) && (u === "%" || !/€/.test(prima.slice(-60)))) { ignorati++; continue; }
       if (STIME.test(f.slice(Math.max(0, m.index - 600), m.index))) { stime++; continue; }
       if (u === "%" && /\d{4}/.test(prima.slice(-8))) { ignorati++; continue; }
+      // stesso prezzo scritto «al netto delle perdite» accanto a quello che le comprende: non è un costo in più
+      if (u === "€/kWh" && /^\s*\(?\s*(?:al\s+)?netto\s+(?:delle\s+)?perdite/i.test(dopo)) { ignorati++; continue; }
       // percentuali che non sono costi (perdite 10%, potenza ridotta al 15%, ripartizione F1/F2/F3)
       if (u === "%" && !/scont|interess|mora|maggior|iva|aliquot|bonus|riduzion\w* del prezzo/i.test(prima.slice(-120))) { ignorati++; continue; }
       const sez = classifica(prima, dopo, u, prec);
@@ -132,7 +134,7 @@ export function analisiCompleta(testoGrezzo, catalogo = []) {
   const avvisi = clausole(t, ff, scheda);
   const assenze = [];
   const as = (re, testo) => { if (re.test(t)) assenze.push(testo); };
-  as(/non sono previst[ie] sconti|descrizione dello sconto[^.]{0,30}non sono previsti/i, "Nessuno sconto o bonus");
+  as(/non sono previst[ie] sconti|descrizione dello sconto[^.]{0,30}non sono previsti|sconti e\/o bonus\s*(?:[\d.]+\s*)?(?:nessuno|non previsti)/i, "Nessuno sconto o bonus");
   as(/non sono previst[ie] prodotti e\/o servizi aggiuntivi/i, "Nessun servizio aggiuntivo");
   as(/onere di recesso anticipato nessuno|recesso è esercitabile senza oneri|recedere in qualunque momento e senza oneri/i, "Nessun costo per cambiare fornitore");
   as(/garanzie richieste al cliente nessuna/i, "Nessun deposito o garanzia richiesti");
@@ -165,7 +167,7 @@ function schedaOfferta(t, ff, voci, catalogo, forn) {
   if (!venditore) for (const [k, n] of VENDITORI) if (new RegExp(`\\b${k.replace(/\./g, "\\.")}\\b`, "i").test(t)) { venditore = n; break; }
   if (!venditore && stessoVenditore) venditore = stessoVenditore.venditore;
   if (!venditore) venditore = /\b([A-Z][A-Za-z0-9&'’. -]{2,40}?)\s+S\.?p\.?A\.?/.exec(t)?.[1]?.trim() || null;
-  const nome = sulPortale?.nome || /\d{2}\/\d{2}\/\d{4}\s+((?:[A-Z0-9][A-Z0-9’'+&.-]*\s+){0,6}[A-Z0-9][A-Z0-9’'+&.-]*)\s+L['’]offerta/.exec(t)?.[1] || /(?:fornitura|OFFERTA|Offerta)\s+((?:[A-Z0-9][A-Z0-9’'+&.-]*\s+){1,7}?[A-Z0-9][A-Z0-9’'+&.-]*)(?=\s+(?:Offerta|Codice|CODICE|L['’]offerta|VENDITA|Clienti|Le presenti|valida|VALIDA)\b)/.exec(t)?.[1]
+  const nome = sulPortale?.nome || /[“"]([^”"\n]{4,60})[”"]\s*Cod\.?\s*Offerta/i.exec(t)?.[1]?.trim() || /\d{2}\/\d{2}\/\d{4}\s+((?:[A-Z0-9][A-Z0-9’'+&.-]*\s+){0,6}[A-Z0-9][A-Z0-9’'+&.-]*)\s+L['’]offerta/.exec(t)?.[1] || /(?:fornitura|OFFERTA|Offerta)\s+((?:[A-Z0-9][A-Z0-9’'+&.-]*\s+){1,7}?[A-Z0-9][A-Z0-9’'+&.-]*)(?=\s+(?:Offerta|Codice|CODICE|L['’]offerta|VENDITA|Clienti|Le presenti|valida|VALIDA)\b)/.exec(t)?.[1]
     || /Poste Energia (?:Luce|Gas)/.exec(t)?.[0] || null;
   const dal = /(?:valid\w*|sottoscritt\w*)[^.]{0,40}?\bdal\s+(\d{2}\/\d{2}\/\d{4})/i.exec(t)?.[1] || null;
   const al = /(?:valid\w*|sottoscritt\w*)[^.]{0,60}?(?:fino (?:al|a)|entro il)\s+(\d{2}\/\d{2}\/\d{4})/i.exec(t)?.[1] || null;
@@ -180,7 +182,7 @@ function schedaOfferta(t, ff, voci, catalogo, forn) {
   const fisso = principali.some((f) => /fiss[oa] (?:e|ed) invariabil|prezzo fisso|bloccat/i.test(f));
   const indic = principali.some((f) => idxRe.test(f) && /\+|spread|fee|maggiorat|α|alfa/i.test(f) && !/qualora|finch[eé] i POD/i.test(f));
   const natura = fisso && !indic ? "fisso" : indic && !fisso ? "variabile (legato all'indice)" : fisso && indic ? "fisso (con parti legate all'indice: leggi le frasi del prezzo)" : "non chiaro dal testo";
-  const dur = /(?:fiss[oa] (?:e|ed) invariabil\w*|bloccat\w*|validit\w*|durata(?: di)?|primi)\s+(?:per\s+)?(?:(?:una durata|un periodo) di\s+)?(\d{1,2})\s+mesi/i.exec(utili.join(" "));
+  const dur = /(?:fiss[oa] (?:e|ed) invariabil\w*|fiss[oa] per|bloccat\w*|valid\w*|durata(?: di)?|primi)\s+(?:per\s+)?(?:(?:una durata|un periodo) di\s+)?(\d{1,2})\s+mesi/i.exec(utili.join(" "));
   const durataMesi = dur ? Number(dur[1]) : null;
   const fDopo = utili.find((f) => DOPO.test(f) && idxRe.test(f));
   const spreadDopo = fDopo ? /(?:\+|spread|fee)[^€]{0,60}?(\d+[.,]\d+)\s*€\/(kWh|Smc)/i.exec(fDopo) : null;
@@ -190,7 +192,9 @@ function schedaOfferta(t, ff, voci, catalogo, forn) {
   const disp = forn === "LUCE" ? (/dispacciamento[^.]{0,200}(?:ARERA|Autorit|TIV)|CDISPD[^.]{0,120}(?:ARERA|Autorit|TIV)/i.test(t) ? "valori ARERA (Cdispd)" : voci.some((v) => v.sezione === "dispacciamento") ? "corrispettivo del venditore" : null) : null;
   const soloSdd = /esclusivamente (?:il )?pagamento tramite (?:addebito|SEPA|SDD)|prevede esclusivamente il pagamento/i.test(t);
   const durataContratto = /durata del contratto\s+(indeterminata|\d+ mesi)/i.exec(t)?.[1] || (/tempo indeterminato/i.test(t) ? "indeterminata" : null);
-  return { codice, venditore, nome, validita: { dal, al }, destinatari, natura, durataMesi, dopo, perdite, dispacciamento: disp, soloSdd, durataContratto };
+  // contratto firmato (richiesta di fornitura + CTE nello stesso PDF): data della firma
+  const firma = /richiesta di fornitura/i.test(t) ? /\bDATA\s+(\d{2}\/\d{2}\/\d{4})\s+FIRMA/i.exec(t)?.[1] || null : null;
+  return { codice, venditore, nome, validita: { dal, al }, destinatari, natura, durataMesi, dopo, perdite, dispacciamento: disp, soloSdd, durataContratto, contrattoFirmato: firma };
 }
 
 function clausole(t, ff, scheda) {
@@ -299,6 +303,7 @@ export function completaDaAnalisi(off, a, ripartizione = { F1: 0.33, F2: 0.31, F
   off.deposito = dep ? dep.frase.slice(0, 220) : null;
   off.serviziOpzionali = (a.sezioni.servizi?.voci || []).filter((v) => v.opzionale).map((v) => `${v.etichetta.slice(-50).trim()} ${v.v} ${v.u}`);
   if (a.venditore && !off.fornitore) off.fornitore = a.venditore;
+  if (a.contrattoFirmato) off.contrattoFirmato = a.contrattoFirmato;
   if (a.nome && (!off.nome || (off.fonte || "").includes(off.nome) || /\.pdf$|^cte|condizioni/i.test(off.nome))) off.nome = a.nome;
   return off;
 }

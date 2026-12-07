@@ -37,3 +37,10 @@ test("perdite di rete dedotte dal testo", () => {
   assert.equal(analizza("PUN + 0,01 €/kWh spread. Al PUN si applicano le perdite di rete del 10%").perdite, "indice");
   assert.equal(analizza("PUN Index + 0,02 €/kWh spread. Il Prezzo Luce è comprensivo delle perdite di rete").perdite, "nessuna");
 });
+
+test("PDF con numeri spezzati in pezzi attaccati (contratti TCPDF): «0, 1 1 9» → 0,119", async () => {
+  const { unisciRiga } = await import("../src/cte.js");
+  const pezzo = (str, x, w, y = 100) => ({ str, transform: [10, 0, 0, 10, x, y], width: w, height: 10 });
+  const items = [pezzo("Componente energia", 0, 90), pezzo("0,", 95, 8), pezzo("1", 103, 5), pezzo("1", 108, 5), pezzo("9", 113, 5), pezzo("€/kWh", 121, 25)];
+  assert.equal(unisciRiga(items), "Componente energia 0,119 €/kWh");
+});

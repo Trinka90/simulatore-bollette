@@ -91,3 +91,14 @@ test("Illumia: sceglie tra monoraria e fasce in base ai consumi; penali e deposi
   assert.match(sp.penali[0].testo, /^300 €, 200 €, 100 €/);
   assert.match(sp.deposito, /deposito cauzionale/);
 });
+
+test("Contratto Fastweb (richiesta di fornitura + CTE): prezzo con perdite, quota, 24 mesi, firma", () => {
+  const { a, o } = offerta("fastweb-luce-fix-per-te-contratto");
+  assert.deepEqual([a.forn, a.natura, a.durataMesi, a.perdite, a.contrattoFirmato, a.nome],
+    ["LUCE", "fisso", 24, "incluse nel prezzo", "26/10/2026", "Fastweb Luce Fix per Te"]);
+  // 0,119 €/kWh con perdite (0,108 al netto: stesso prezzo, non è un costo in più); 144 €/anno
+  assert.deepEqual([o.prezzi, o.quotaFissaAnnua, o.perdite, o.contrattoFirmato], [{ F0: 0.119 }, 144, "nessuna", "26/10/2026"]);
+  assert.ok(!a.sezioni.energia.voci.some((v) => v.v === 0.108));
+  assert.ok(a.assenze.includes("Nessuno sconto o bonus"));
+  assert.ok(!o.note.some((n) => /cita sconti/.test(n)));
+});

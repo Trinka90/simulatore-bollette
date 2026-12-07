@@ -113,7 +113,7 @@ export function analizza(testoGrezzo) {
   if (tipo === "LUCE" && /perdite/i.test(t)) note.push(`Perdite di rete: ${PERD[perdite]} (dalla CTE).`);
   const dur = /(?:per|durata(?: di)?|bloccat\w*(?: per)?|valid\w*(?: per)?)\s*(\d{1,2})\s*mesi/i.exec(t);
   if (dur) note.push(`Prezzo valido per ${dur[1]} mesi.`);
-  if (/sconto|bonus/i.test(t)) note.push("La CTE cita sconti o bonus: non sono inclusi nel calcolo (spesso dipendono da domiciliazione o bolletta online).");
+  if (/sconto|bonus/i.test(t) && !/sconti e\/o bonus\s*(?:[\d.]+\s*)?(?:nessuno|non previsti)/i.test(t)) note.push("La CTE cita sconti o bonus: non sono inclusi nel calcolo (spesso dipendono da domiciliazione o bolletta online).");
   if (!Object.keys(campi).length) avvisi.push("Nessun prezzo riconosciuto nel PDF.");
   return { tipo, indicizzata, campi, info, avvisi, perdite, perditeDichiarate: /perdite/i.test(t), note };
 }
@@ -144,6 +144,29 @@ export function bozzaOfferta(an, nomeFile = "") {
 }
 
 /** Estrazione testo da PDF con pdf.js (solo browser/app). */
+/**
+ * Unisce i pezzi di testo di una pagina. Alcuni PDF (contratti generati con TCPDF, Fastweb) spezzano i numeri
+ * in più pezzi attaccati («1 44 , 0 0»): se due pezzi sulla stessa riga si toccano, vanno uniti senza spazio.
+ */
+export function unisciRiga(items) {
+  let out = "", prec = null;
+  for (const it of items) {
+    if (it.str === undefined) continue;
+    if (prec) {
+      const [, , , , x, y] = it.transform || [], [, , , , px, py] = prec.transform || [];
+      const alt = Math.abs((prec.transform || [])[3] || (prec.height || 10)) || 10;
+      const stessaRiga = y != null && py != null && Math.abs(y - py) < alt * 0.3;
+      const fine = px + (prec.width || 0), spazio = x - fine;
+      if (prec.hasEOL) out += "\n";
+      else if (stessaRiga && Number.isFinite(spazio) && spazio < alt * 0.12 && spazio > -alt * 0.5) { /* attaccati */ }
+      else out += " ";
+    }
+    out += it.str;
+    prec = it;
+  }
+  return out;
+}
+
 export async function testoPdf(file, pdfjs) {
   const buf = await file.arrayBuffer();
   const doc = await pdfjs.getDocument({ data: buf }).promise;
@@ -151,7 +174,7 @@ export async function testoPdf(file, pdfjs) {
   for (let i = 1; i <= doc.numPages; i++) {
     const p = await doc.getPage(i);
     const tc = await p.getTextContent();
-    out += tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("") + "\n";
+    out += unisciRiga(tc.items) + "\n";
   }
   return out;
 }
