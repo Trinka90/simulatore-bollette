@@ -5,7 +5,7 @@
 // i problemi finiscono in avvisi.txt (il workflow allora fallisce e GitHub manda un'email).
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { MESI, leggiFasce, leggiBollettino, aSmc } from "./indici-fonti.mjs";
+import { MESI, leggiFasce, leggiBollettino, leggiGasGme, aSmc } from "./indici-fonti.mjs";
 
 const FILE = process.argv[2] || "data/dati.json";
 const oggi = new Date();
@@ -46,6 +46,24 @@ async function punGme(anno, mese) {
     }
   }
   return null;
+}
+
+// ---------------------------------------------------------------- gas (GME, riserva: Bollettino ARERA)
+const gasPdf = new Map();
+async function gasGme(anno, mese) {
+  const k = ym(anno, mese);
+  if (!gasPdf.has(k)) {
+    let r = null;
+    for (const lingua of ["it-IT", "en-US"]) {
+      const url = `https://www.mercatoelettrico.org/Portals/0/Documents/${lingua}/${anno}${p2(mese)}_Dati_di_sintesi_gas_mensile.pdf`;
+      const testo = await scaricaPdf(url).catch(() => null);
+      if (!testo) continue;
+      try { r = { ...leggiGasGme(testo, anno, mese), url }; } catch (e) { avvisi.push(`PDF gas GME ${k}: ${e.message}`); }
+      break;
+    }
+    gasPdf.set(k, r);
+  }
+  return gasPdf.get(k);
 }
 
 // ---------------------------------------------------------------- gas (Bollettino ARERA)
@@ -96,17 +114,38 @@ for (const [a, m] of mesiDa(ind.pun.mesi)) {
 }
 
 for (const [a, m] of mesiDa(ind.psv.mesi)) {
-  const pun = ind.pun.mesi[ym(a, m)];
-  if (!pun) break; // serve il PUN per controllare l'etichetta del bollettino
-  const r = await gasArera(a, m, pun.F0);
-  if (!r) { if (giorniDallaFine(a, m) > 12) avvisi.push(`Gas di ${MESI[m - 1]} ${a}: nessun bollettino ARERA valido`); break; }
+  const prec = ind.psv.mesi[Object.keys(ind.psv.mesi).sort().at(-1)];
+  const g = await gasGme(a, m);
+  let r = null;
+  if (g) r = { psv: aSmc(g.prezzo), nota: `MGP-GAS GME ${g.prezzo} €/MWh, media di ${MESI[m - 1]} ${a}`, url: g.url };
+  else if (ind.pun.mesi[ym(a, m)]) {
+    const b = await gasArera(a, m, ind.pun.mesi[ym(a, m)].F0);
+    if (b) r = { psv: b.psv, nota: `IG Index GME ${b.ig} €/MWh, media di ${MESI[m - 1]} ${a} (Bollettino ARERA ${b.data})`, url: b.url };
+  }
+  if (!r) { if (giorniDallaFine(a, m) > 12) avvisi.push(`Gas di ${MESI[m - 1]} ${a}: né il PDF gas GME né un bollettino ARERA valido`); break; }
+  if (prec && Math.abs(r.psv / prec - 1) > 0.6) { avvisi.push(`Gas di ${MESI[m - 1]} ${a}: ${r.psv} €/Smc troppo diverso dal mese prima (${prec}), non salvato`); break; }
   ind.psv.mesi[ym(a, m)] = r.psv;
-  ind.psv.fonte_mesi = { ...(ind.psv.fonte_mesi || {}), [ym(a, m)]: `IG Index GME ${r.ig} €/MWh, media di ${MESI[m - 1]} ${a} (Bollettino ARERA ${r.data})` };
-  fatti.push(`Gas ${ym(a, m)}: IG Index ${r.ig} €/MWh = ${r.psv} €/Smc (${r.url})`);
+  ind.psv.fonte_mesi = { ...(ind.psv.fonte_mesi || {}), [ym(a, m)]: r.nota };
+  fatti.push(`Gas ${ym(a, m)}: ${r.nota} = ${r.psv} €/Smc (${r.url})`);
+}
+
+// ---------------------------------------------------------------- prezzi a termine del gas (mesi futuri)
+// Prezzi di controllo del mercato a termine GME (MT-GAS) dal PDF gas più recente.
+for (let i = 1; i <= 3; i++) {
+  const dt = new Date(oggi.getFullYear(), oggi.getMonth() - i, 1);
+  const g = await gasGme(dt.getFullYear(), dt.getMonth() + 1);
+  if (!g || !Object.keys(g.forward).length) continue;
+  const fw = Object.fromEntries(Object.entries(g.forward).map(([k, v]) => [k, aSmc(v)]));
+  const fonte = `Prezzi di controllo MT-GAS GME a fine ${MESI[dt.getMonth()]} ${dt.getFullYear()} (${g.url})`;
+  if (JSON.stringify(fw) !== JSON.stringify(ind.psv.forward || {})) {
+    ind.psv.forward = fw; ind.psv.forward_fonte = fonte;
+    fatti.push(`Gas mesi futuri: prezzi a termine GME per ${Object.keys(fw).join(", ")}`);
+  }
+  break;
 }
 
 // ---------------------------------------------------------------- scenario per i mesi futuri del gas
-// TTF più recente + differenziale PSV-TTF di 2 €/MWh. Si aggiorna se cambia di oltre il 3%.
+// Riserva per i mesi senza prezzo a termine: TTF più recente + 2 €/MWh. Si aggiorna se cambia di oltre il 3%.
 for (let i = 0; i < 8; i++) {
   const b = await bollettino(new Date(oggi.getFullYear(), oggi.getMonth(), oggi.getDate() - i));
   if (!b?.ttf || !(b.ttf > 5 && b.ttf < 500)) continue;
@@ -121,7 +160,7 @@ for (let i = 0; i < 8; i++) {
 
 if (fatti.length) {
   ind.pun.fonte = "GME, PDF mensile «Prezzo medio di acquisto per fasce orarie» (aggiornamento automatico); F0 e F23 pesati sulle ore di fascia";
-  ind.psv.fonte = "Fino a settembre 2026: medie mensili PSV (energiachiara.it). Dopo: media mensile IG Index GME (indice ufficiale del gas italiano) dal Bollettino di vigilanza ARERA, aggiornamento automatico; di norma differisce dal PSV di circa l'1%";
+  ind.psv.fonte = "Fino a settembre 2026: medie mensili PSV (energiachiara.it). Dopo: media mensile del mercato del giorno prima del gas GME (MGP-GAS), aggiornamento automatico; di norma differisce dal PSV di circa l'1%";
   const iso = oggi.toISOString().slice(0, 10);
   d.aggiornato_al = iso > d.aggiornato_al ? iso : d.aggiornato_al;
   ind.aggiornato_al = iso;

@@ -68,7 +68,7 @@ applicate bolletta per bolletta:
 - **Sconti**: solo quelli senza condizioni, oppure legati a bolletta online / domiciliazione se li scegli;
 - **IVA** 10% luce; gas 10% fino a 480 Smc/anno e 22% oltre e sulle quote fisse; **canone RAI** opzionale.
 
-Verifiche (`npm test`): due offerte calcolate dal Portale (luce 1.274,92 €, gas 1.732,03 €) riprodotte entro
+Verifiche (`npm test`, sui dati di riferimento `test/fixtures/dati-riferimento.json`; `data/dati.json` è controllato a parte): due offerte calcolate dal Portale (luce 1.274,92 €, gas 1.732,03 €) riprodotte entro
 pochi centesimi; tre bollette reali (Hera, Estra, Enel) al centesimo; 528 offerte confrontate con il motore indipendente
 PO_ENGIE_T1 (verificato sul Portale) entro 1 € o 1%. Su tutte le 3.518 offerte del 06/10/2026: luce 98-99% entro 1 €,
 gas 99,8% entro l'1%; le differenze restanti sono motivate (Peak/OffPeak contati due volte dal riferimento, sconti a tempo, sconti %).
@@ -79,9 +79,9 @@ riserva dei parametri ARERA. L'app lo scarica a ogni apertura.
 
 **Aggiornamento automatico** (workflow *Aggiorna dati*, ogni giorno alle 8 circa, `scripts/aggiorna-indici.mjs`):
 - **PUN per fascia** del mese chiuso dal PDF ufficiale GME «Prezzo medio di acquisto per fasce orarie»; F0 e F23 pesati sulle ore.
-- **Gas** del mese chiuso: media mensile dell'IG Index GME dal Bollettino di vigilanza energetica ARERA. Il valore è accettato
-  solo se il PUN dello stesso bollettino coincide con quello GME (così un'etichetta del mese sbagliata viene scartata).
-- **Gas dei mesi futuri**: ultimo TTF del bollettino + 2 €/MWh, aggiornato se cambia di oltre il 3%.
+- **Gas** del mese chiuso: media del mercato del giorno prima del gas (MGP-GAS) dal PDF GME «Dati di sintesi gas mensile»;
+  di riserva la media IG Index del Bollettino ARERA, accettata solo se il PUN dello stesso bollettino coincide con quello GME.
+- **Gas dei mesi futuri**: prezzi a termine del GME (MT-GAS, prodotti mensili e trimestrali) dallo stesso PDF.
 - Un mese già presente non viene mai riscritto. Prima di salvare rilancia i test sulle bollette reali.
 - Se una fonte manca da oltre 8-12 giorni dalla fine del mese, il workflow fallisce e GitHub manda un'email.
 

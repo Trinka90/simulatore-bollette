@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { leggiOfferte, leggiParametri } from "../src/opendata.js";
 import { contesto, simulaOfferta, totaleMesi, riepilogoOfferta, bollettaPersonalizzata } from "../src/bolletta.js";
 
-const D = JSON.parse(readFileSync(new URL("../data/dati.json", import.meta.url)));
+const D = JSON.parse(readFileSync(new URL("./fixtures/dati-riferimento.json", import.meta.url)));
 const xml = (c) => readFileSync(new URL(`./fixtures/PO_Offerte_${c}_campione.xml`, import.meta.url), "utf8");
 const E = leggiOfferte(xml("E"), "2026-10-06").offerte, G = leggiOfferte(xml("G"), "2026-10-06").offerte;
 const ctx = contesto(D);
@@ -111,7 +111,7 @@ test("confronto con il motore indipendente (verificato sul Portale): offerte del
   // differenze note e motivate: il riferimento conta due volte i prezzi Peak/OffPeak; Sprint ha sconti
   // che l'app applica solo nei mesi indicati; gli sconti in % l'app li applica a indice + spread
   const motivate = (o) => o.fasce === "07" || /Sprint/.test(o.nome) || o.sc.some((s) => s.p.some((p) => p.u === "06"));
-  const D2 = JSON.parse(readFileSync(new URL("../data/dati.json", import.meta.url)));
+  const D2 = JSON.parse(readFileSync(new URL("./fixtures/dati-riferimento.json", import.meta.url)));
   const pun = R.pun_stima / 1.1;
   for (let i = 0; i < 12; i++) {
     const k = new Date(Date.UTC(2026, 9 + i, 1)).toISOString().slice(0, 7);

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { calcolaLuce, calcolaGas, Periodo, data, progressivo } from "../src/motore.js";
 import { simula, punMese, psvMese } from "../src/simulazione.js";
 
-const D = JSON.parse(readFileSync(new URL("../data/dati.json", import.meta.url)));
+const D = JSON.parse(readFileSync(new URL("./fixtures/dati-riferimento.json", import.meta.url)));
 const T = D.tariffe, I = D.indici;
 const vicino = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol + 1e-9, `${msg}: ${a} vs ${b}`);
 const media = (...r) => r.reduce((s, [k, p]) => s + k * p, 0) / r.reduce((s, [k]) => s + k, 0);
