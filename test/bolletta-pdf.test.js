@@ -78,3 +78,12 @@ test("storico dei consumi e consumo medio dalla bolletta", async () => {
   assert.equal(r.coperti, 12);
   assert.equal(r.mesi[1], 400);
 });
+
+test("contratto caricato tra le bollette: riconosciuto, nessun dato nel profilo (prima: 30 kW, non residente)", async () => {
+  const { analizzaBolletta } = await import("../src/bolletta-pdf.js");
+  const t = readFileSync(new URL("./fixtures/cte-reali/fastweb-luce-fix-per-te-contratto.txt", import.meta.url), "utf8");
+  const a = analizzaBolletta(t, []);
+  assert.equal(a.tipo, null);
+  assert.equal(a.contratto, true);
+  assert.deepEqual(a.campi, {});
+});

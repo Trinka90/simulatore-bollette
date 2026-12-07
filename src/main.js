@@ -66,6 +66,23 @@ const S = {
   catalogo: null, aggiornando: false, avanzamento: "",
 };
 if ((S.dati.versione || 0) < datiInclusi.versione || S.dati.aggiornato_al < datiInclusi.aggiornato_al) S.dati = datiInclusi;
+// Riparazione: contratti/CTE caricati tra le bollette (versioni fino alla 1.0.32) finivano nel profilo
+// con dati sbagliati (es. potenza 30 kW letta da «potenza massima 30 kW», non residente).
+const bolletteFinte = S.bollette.filter((b) => !b.dal && !b.al && !(b.consumo > 0) && !(b.totale > 0));
+if (bolletteFinte.length) {
+  S.bollette = S.bollette.filter((b) => !bolletteFinte.includes(b));
+  const vere = S.bollette.filter((b) => b.forn === "LUCE").sort((a, b) => (a.al || "").localeCompare(b.al || ""));
+  const conPot = [...vere].reverse().find((b) => b.potenza > 0), conRes = [...vere].reverse().find((b) => b.residente != null);
+  const finta = bolletteFinte.find((b) => b.forn === "LUCE");
+  if (finta) {
+    if (conPot) S.utenza.luce.potenzaKw = conPot.potenza;
+    else if (finta.potenza && S.utenza.luce.potenzaKw === finta.potenza) S.utenza.luce.potenzaKw = 3;
+    if (conRes) S.utenza.residente = conRes.residente;
+    else if (finta.residente === false && S.utenza.residente === false) S.utenza.residente = true;
+  }
+  LS.set("bollette", S.bollette); LS.set("utenza", S.utenza);
+  setTimeout(() => toast(`Ho tolto ${bolletteFinte.length > 1 ? "dei contratti letti" : "un contratto letto"} per errore come bolletta. Controlla in Consumi: potenza (ora ${String(S.utenza.luce.potenzaKw).replace(".", ",")} kW), residenza e canone RAI.`, 9000), 1500);
+}
 const salva = () => { LS.set("seguite", S.seguite); LS.set("storico", S.storico); LS.set("notifiche", S.notifiche); LS.set("avvisi", S.avvisi); LS.set("bollette", S.bollette); LS.set("attuale", S.attuale); LS.set("utenza", S.utenza); LS.set("cte", S.cte); LS.set("dati", S.dati); LS.set("auto", S.auto); LS.set("altri", S.altri); };
 const U = () => ({ ...S.utenza, ingresso: S.utenza.ingresso && S.utenza.ingresso >= ymDi(oggi()) ? S.utenza.ingresso : ingressoTipico() });
 const CTX = () => contesto(S.dati, S.catalogo?.parametri);
@@ -757,10 +774,12 @@ $("#fileBolletta").addEventListener("change", async (e) => {
   $("#titolo").textContent = "Lettura bollette";
   $("#vista").innerHTML = `<div class="empty"><span class="spin"></span><p>Leggo ${files.length} bollett${files.length > 1 ? "e" : "a"}…</p></div>`;
   esitiBollette = [];
+  const contratti = [];
   for (const f of files) {
     try {
       const testo = await testoPdf(f, pdfjs);
       const an = analizzaBolletta(testo, COMUNI);
+      if (an.contratto) { contratti.push(f); continue; }
       if (!an.tipo) { esitiBollette.push({ file: f.name, illeggibile: true, avvisi: an.avvisi }); continue; }
       const c = an.campi, v = (k) => c[k]?.valore;
       const b = { id: uid(), file: f.name, forn: an.tipo, dal: v("periodo")?.dal, al: v("periodo")?.al, consumo: v("consumoPeriodo"),
@@ -778,6 +797,12 @@ $("#fileBolletta").addEventListener("change", async (e) => {
       }
       esitiBollette.push({ file: f.name, b, det, campi: c, avvisi: an.avvisi, offerta });
     } catch (err) { console.error(err); esitiBollette.push({ file: f.name, illeggibile: true, avvisi: [err.message] }); }
+  }
+  // contratti e CTE caricati tra le bollette: vanno letti come CTE (prima finivano nel profilo come bollette sbagliate)
+  if (contratti.length) {
+    if (!esitiBollette.length) { await importaCte(contratti); toast("Era un contratto, non una bolletta: l'ho letto tra le CTE", 5000); return; }
+    await importaCte(contratti);
+    toast(`${contratti.length} contratt${contratti.length > 1 ? "i" : "o"} letti tra le CTE`, 4000);
   }
   vistaBolletteLette();
 });
@@ -1157,8 +1182,13 @@ $("#filePdf").addEventListener("change", async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
   if (!files.length) return;
+  await importaCte(files);
+});
+
+/** Legge CTE e contratti (PDF) e mostra cosa ho trovato. */
+async function importaCte(files) {
   $("#titolo").textContent = "Lettura CTE";
-  $("#vista").innerHTML = `<div class="empty"><span class="spin"></span><p>Leggo ${files.length} CTE…</p></div>`;
+  $("#vista").innerHTML = `<div class="empty"><span class="spin"></span><p>Leggo ${files.length} document${files.length > 1 ? "i" : "o"}…</p></div>`;
   esitiImport = [];
   for (const f of files) {
     try {
@@ -1181,7 +1211,7 @@ $("#filePdf").addEventListener("change", async (e) => {
   }
   salva(); cache.clear();
   vistaImport();
-});
+}
 
 function vistaAnalisiCte(id, indietro = () => vai("cte")) {
   const o = S.cte.find((x) => x.id === id), a = o?.analisi;

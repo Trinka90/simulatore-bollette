@@ -58,6 +58,11 @@ export function analizzaBolletta(testo, comuni = []) {
   const per = trova(t, /(?:periodo(?:\s+di\s+(?:fatturazione|riferimento))?|fornitura|consumi)\s*:?\s*(?:dal\s*)?(\d{2}[/.-]\d{2}[/.-]\d{2,4})\s*(?:-|–|al|a)\s*(\d{2}[/.-]\d{2}[/.-]\d{2,4})/i,
     (m) => ({ dal: data(m[1]), al: data(m[2]) }));
   if (per && per.valore.dal && per.valore.al && per.valore.al >= per.valore.dal) c.periodo = per;
+  // contratto o CTE (non una bolletta): niente periodo fatturato né totale da pagare
+  if (!c.periodo && /richiesta\s+di\s+fornitura|condizioni\s+tecnic\w*\s+economiche|condizioni\s+generali\s+di\s+fornitura|scheda\s+sintetica/i.test(t)
+    && !/totale\s+(?:da\s+pagare|bolletta|fattura)/i.test(t)) {
+    return { tipo: null, contratto: true, campi: {}, avvisi: ["È un contratto o una CTE, non una bolletta: lo leggo tra le CTE."] };
+  }
   set("totale", trova(t, /totale\s+(?:da\s+pagare|bolletta|fattura|documento|importo\s+da\s+pagare)[^0-9€\n]{0,40}?(?:€|euro)?\s*(\d{1,3}(?:\.\d{3})*,\d{2})/i));
   const t12 = t.replace(/ultim([io])\s+12\s+mesi/gi, "ultim$1 dodici mesi");
   set("spesaAnnua", trova(t12, /spesa\s+(?:annua|totale\s+(?:degli|negli)\s+ultimi\s+dodici\s+mesi|sostenuta)[^0-9€\n]{0,60}?(?:€|euro)?\s*(\d{1,3}(?:\.\d{3})*,\d{2})/i));
