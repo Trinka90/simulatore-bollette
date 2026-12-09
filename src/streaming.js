@@ -76,3 +76,32 @@ export function combinazioneMigliore(catalogo, voluti, pref, oggiIso = "") {
   for (const s of utili) { const key = s.pacchetti.map((x) => x.k.id).sort().join("+"); if (viste.has(key)) continue; viste.add(key); alternative.push(s); if (alternative.length >= 6) break; }
   return { migliore: alternative[0], singoli: { totale: totSingoli, voci: ids.map((id) => ({ servizio: servizi[id], ...singolo[id] })) }, alternative: alternative.slice(1), ids };
 }
+
+/**
+ * Migliore combinazione internet casa + TV/streaming in N mesi.
+ * listaNet: risultati di classificaInternet ({offerta, totale} su N mesi). Per ogni offerta internet calcolo il modo più
+ * economico di avere i servizi voluti, sapendo che con quell'operatore valgono i suoi pacchetti (es. TIMVISION per chi ha TIM)
+ * e i suoi omaggi (es. Prime gratis 12 mesi con WINDTRE Super Fibra).
+ */
+export function combinazioneFibraTv(catalogo, listaNet, voluti, pref, N = 24, oggiIso = "") {
+  const ids = Object.keys(voluti);
+  const out = [];
+  for (const r of listaNet) {
+    const op = (r.offerta.operatore || "").toUpperCase();
+    const p = { ...pref, hoTim: pref.hoTim || op === "TIM" };
+    let tv = { totale: 0, pacchetti: [], singoli: [], extra: [] };
+    if (ids.length) tv = combinazioneMigliore(catalogo, voluti, p, oggiIso).migliore;
+    const tvN = tv.totale * N / 12;
+    const omaggi = [];
+    for (const om of catalogo.omaggi || []) {
+      if (om.internetId !== r.offerta.id || !ids.includes(om.servizio) || (om.scade && oggiIso && om.scade < oggiIso)) continue;
+      const s = tv.singoli.find((x) => x.servizio.id === om.servizio);
+      if (!s) continue;
+      const valore = (s.totale / 12) * Math.min(om.mesi, N);
+      omaggi.push({ ...om, valore });
+    }
+    const sconto = omaggi.reduce((a, x) => a + x.valore, 0);
+    out.push({ net: r, tv, omaggi, totaleTv: tvN - sconto, totale: r.totale + tvN - sconto, medio: (r.totale + tvN - sconto) / N });
+  }
+  return out.sort((a, b) => a.totale - b.totale);
+}

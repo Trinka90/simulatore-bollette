@@ -441,6 +441,11 @@ export function riepilogoOfferta(off, u, ctx, conScenari = true) {
     out.prezzoEnergia = kwh ? centrale.reduce((s, x) => s + (x.risultato.energia || 0), 0) / kwh : null;
     out.perdite = statoPerdite(off);
   }
+  if (off.forn === "GAS") {
+    const smc = centrale.reduce((s, x) => s + x.consumo, 0);
+    const mat = centrale.reduce((s, x) => s + x.risultato.voci.filter((v) => v.gruppo === "vendita" && /^S?mc$/i.test(v.unita || "")).reduce((a, v) => a + v.importo, 0), 0);
+    out.prezzoGas = smc ? mat / smc : null;
+  }
   return out;
 }
 
@@ -486,7 +491,7 @@ export function daCte(o) {
   }
   const disp = luce ? (o.cdispd === "arera" || o.cdispd == null ? [{ c: "14", v: null }] : [{ c: "99", v: Number(o.cdispd) }]) : [];
   return {
-    id: o.id, mia: true, venditore: o.fornitore || "Fornitore non indicato", nome: o.nome || "La mia offerta", forn: o.fornitura,
+    id: o.id, mia: true, durataMesi: o.analisi?.durataMesi || null, venditore: o.fornitore || "Fornitore non indicato", nome: o.nome || "La mia offerta", forn: o.fornitura,
     tipo: variab ? "variabile" : "fisso", fasce, perditeIncluse: o.perdite !== "tutto", perditeNonDichiarate: !variab && o.perdite === "tutto" && o.perditeDichiarate === false, perditeFonte: "cte", tetto: o.prezzoMax ?? null,
     idx: variab ? [{ c: luce ? "12" : "14", k: null }] : [], disp, reg: [], comp, sc: [],
     cond: (o.penali || []).map((d) => ({ t: "05", d, lim: false })), garanzie: o.deposito || "", serv: o.serviziOpzionali || [], att: [], canali: [], pag: [],

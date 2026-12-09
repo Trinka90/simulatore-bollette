@@ -180,3 +180,40 @@ b.bad,.bad{color:var(--bad)}
 table.stgtab{min-width:520px;font-size:12.5px}
 table.stgtab td:first-child{min-width:170px}
 table.lista tr[data-det]{cursor:pointer}
+
+/* schermata Risparmio */
+.rapida{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:10px 0 4px;display:flex;flex-direction:column;gap:8px}
+.rq{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rq-l{font-weight:700;font-size:14px;min-width:58px}
+.rq select{width:auto;flex:0 0 auto;padding:8px 10px;font-size:15px}
+.stepper{display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden;flex:1;min-width:190px}
+.stepper button{border:0;background:var(--pri-soft);color:var(--pri-ink);font:700 20px system-ui;width:42px;height:42px}
+.stepper input{border:0;border-radius:0;text-align:right;font-weight:700;padding:8px 4px;min-width:0;flex:1}
+.stepper span{font-size:12.5px;color:var(--mut);padding:0 8px 0 4px;white-space:nowrap}
+.rq-res{display:flex;align-items:center;gap:8px;margin:0;color:var(--ink);font-weight:600}
+.rq-res input{width:20px;height:20px}
+.verdetto{border-radius:16px;padding:16px;margin:12px 0;background:var(--pri-soft);border:1px solid #cfe3ef}
+.verdetto.si{background:var(--ok-soft);border-color:#cbe9d6}
+.verdetto.no{background:#f3f5f8;border-color:var(--line)}
+.v-tit{font-size:21px;font-weight:800;line-height:1.25;margin-bottom:6px}
+.verdetto.si .v-tit b{color:var(--ok)}
+.v-sub{font-size:14px;color:var(--ink);margin-top:4px}
+.verdetto .btn{margin-top:12px}
+.carta{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0;box-shadow:var(--shadow);cursor:pointer}
+.carta.mia{border-color:var(--pri);border-width:2px}
+.carta .etic{font-size:12px;font-weight:700;color:var(--pri-ink);margin-bottom:6px}
+.carta .vend{font-size:12px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.02em}
+.carta .nome{font-weight:700;font-size:16px}
+.carta .tot,.offer .tot{font-size:24px;font-weight:800;white-space:nowrap}
+.carta .tot small,.offer .tot small{font-size:13px;font-weight:600;color:var(--mut)}
+.carta .sub{font-size:12.5px;text-align:right;white-space:nowrap}
+.quattro{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line2)}
+.quattro div{display:flex;flex-direction:column;min-width:0}
+.quattro b{font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.quattro span{font-size:11px;color:var(--mut);line-height:1.2}
+.togli{margin-top:6px}
+.bad{color:var(--bad)}
+.mesi-barre{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;align-items:end;height:110px;margin:10px 0 2px}
+.mesi-barre div{background:var(--pri);border-radius:4px 4px 0 0;position:relative;min-height:4px}
+.mesi-barre div.sim{background:#8fb6cf}
+.mesi-et{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;font-size:10px;color:var(--mut);text-align:center}

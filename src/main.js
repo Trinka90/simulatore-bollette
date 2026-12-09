@@ -8,7 +8,7 @@ import { pdfConfronto, pdfBollette } from "./esporta.js";
 import { eur, nf, dataIt, meseIt, MESI_NOMI, descrizionePrezzo, TIPI, CANALI, PAGAMENTI, ATTIVAZIONI, CONDIZIONI,
   VALIDITA_SCONTO, NOMI_REGOLATE, CONDIZIONI_SCONTO, durata, descrUtenza } from "./testi.js";
 import { DATI_URL } from "./config.js";
-import { condizioniParticolari, richiedeInternet } from "./condizioni.js";
+import { condizioniParticolari, richiedeInternet, riservataGruppo } from "./condizioni.js";
 import { costoInternet, costoUscita, classificaInternet, offertaMia, migliore as miglioreNet, incerta, descriviFasi, analizzaSintesi, TECNO } from "./internet.js";
 import catalogoInternet from "../data/internet.json";
 import { categoria, nomeFornitore, ETICHETTE, recensioni } from "./fornitori.js";
@@ -17,7 +17,7 @@ import { analizzaBolletta, consumiDaBollette } from "./bolletta-pdf.js";
 import { offertaDaDettaglio } from "./bolletta-dettaglio.js";
 import { leggiConsumiCsv, ultimi12 } from "./consumi-csv.js";
 import { dataAttivazione, meseSimulazione, attivazioneDaTesto } from "./attivazione.js";
-import { combinazioneMigliore, costoPacchetto } from "./streaming.js";
+import { combinazioneMigliore, costoPacchetto, combinazioneFibraTv } from "./streaming.js";
 import catalogoStreaming from "../data/streaming.json";
 import { analisiCompleta, completaDaAnalisi, serviziObbligatori } from "./cte-analisi.js";
 import { areaSTG, curva, soglie, fraseSoglie, restare, GRIGLIA, FINE_STG } from "./stg.js";
@@ -109,10 +109,11 @@ function toast(msg, ms = 2600) {
 const attendi = () => new Promise((r) => setTimeout(r, 30));
 
 // ------------------------------------------------------------------ navigazione
-const TITOLI = { internet: "Internet e streaming", offerte: "Offerte luce e gas", cte: "La mia offerta", profilo: "I miei consumi", dati: "Info e aggiornamenti" };
+const TITOLI = { internet: "Internet e TV", offerte: "Risparmio luce e gas", cte: "I miei documenti", profilo: "Impostazioni", dati: "Info e aggiornamenti" };
 function vai(tab) {
+  if (tab !== S.tab) S.lista = false;
   S.tab = tab;
-  $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === (tab === "dati" ? "profilo" : tab)));
   $("#titolo").textContent = TITOLI[tab] || "";
   VISTE[tab]();
   window.scrollTo(0, 0);
@@ -381,8 +382,7 @@ async function vistaDual() {
   if (!cache.has("DUAL" + chiave("LUCE") + chiave("GAS"))) { v.innerHTML = `<div class="empty"><span class="spin"></span><p>Calcolo luce e gas insieme…</p></div>`; await attendi(); }
   const R = calcolaDual(), sep = R.separati;
   const stgD = sep && rifSTG() ? rifSTG().centrale + sep.gas.centrale : null;
-  let html = `<div class="intest">${segForn(u)}
-    <button class="profilo-btn" id="vaiProfilo"><span>${h(u.comune?.nome || "Comune?")} · ${nf(u.luce.annuo, 0)} kWh + ${nf(u.gas.annuo, 0)} Smc · da ${meseIt(u.ingresso)}</span><b>Modifica</b></button></div>`;
+  let html = `<div class="intest">${segForn(u)}${barraRapida("DUAL")}</div>`;
   if (sep) html += `<section class="best"><div class="best-l">Separati: la miglior luce + il miglior gas</div>
       <div class="row sp"><div class="min0 small"><div>💡 <b>${h(sep.luce.offerta.venditore)}</b> — ${h(sep.luce.offerta.nome)} · ${eur(sep.luce.centrale, 0)}</div>
         <div>🔥 <b>${h(sep.gas.offerta.venditore)}</b> — ${h(sep.gas.offerta.nome)} · ${eur(sep.gas.centrale, 0)}</div></div>
@@ -401,12 +401,210 @@ async function vistaDual() {
   }
   if (!R.lista.length) html += `<div class="empty">Nessun pacchetto luce+gas disponibile per te.</div>`;
   v.innerHTML = html;
-  $("#vaiProfilo").onclick = () => vai("profilo");
+  eventiBarraRapida();
   $$("#sForn button").forEach((b) => (b.onclick = () => { S.forn = b.dataset.v; S.quante = 25; vistaOfferte(); }));
   $$("[data-det]").forEach((c) => c.addEventListener("click", () => vistaDettaglio(c.dataset.det)));
 }
 
+// ------------------------------------------------------------------ RISPARMIO (schermata principale)
+/** Nomi del Portale spesso in maiuscolo con trattini bassi: «DOMESTICO_SEMPLICE_FIX» → «Domestico Semplice Fix». */
+function nomeBello(n = "") {
+  let x = String(n).replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+  if (x === x.toUpperCase() && /[A-Z]{4}/.test(x)) x = x.toLowerCase().replace(/(^|[\s\-/(])([a-zà-ù])/g, (m, a, b) => a + b.toUpperCase());
+  return x;
+}
+/** Quota fissa del venditore in €/anno (componenti €/anno e €/mese obbligatorie). */
+function quotaFissaAnno(o) {
+  let t = 0;
+  for (const c of o.comp || []) {
+    if (c.opz) continue;
+    for (const p of c.p || []) if (p.u === "01" && !(p.da > 0)) { t += p.pr; break; }
+  }
+  return t;
+}
+/** Avviso più importante dell'offerta (uno solo). */
+function avvisoPrincipale(r) {
+  const cp = r.cp || [];
+  if (r.perdite?.chiave === "non-dichiarate") return { cls: "bad", t: "Perdite di rete non dichiarate: conto +10%" };
+  const pen = cp.find((c) => c.tipo === "attenzione" && /Penale/.test(c.breve));
+  if (pen) return { cls: "bad", t: "⚠ " + pen.breve };
+  const sc = r.offerta.mia ? null : scadenza(r.offerta, oggiIso());
+  if (sc && sc.giorni >= 0 && sc.giorni <= 7) return { cls: "bad", t: `Si firma solo fino al ${dataIt(sc.al)}` };
+  const att = cp.find((c) => c.tipo === "attenzione");
+  if (att) return { cls: "att", t: att.breve };
+  if (r.sp?.totApplicati > 0.5) return { cls: "save", t: `Sconti inclusi −${eur(r.sp.totApplicati, 0)}` };
+  const info = cp.find((c) => c.tipo === "info" && /Solo|Servizi/.test(c.breve));
+  return info ? { cls: "neutral", t: info.breve } : null;
+}
+function durataBreve(o) {
+  if (o.mia) { const m = o.durataMesi || o.analisiDurata; return m ? `${eVariabile(o) ? "variabile" : "bloccato"} ${m} mesi` : eVariabile(o) ? "variabile" : "fisso"; }
+  if (eVariabile(o)) return o.durata ? `variabile, ${o.durata} mesi` : "variabile";
+  return o.durata ? `bloccato ${o.durata} mesi` : "fisso";
+}
+/** Scheda semplice: €/mese grande e 4 numeri. Tocco → 12 bollette mese per mese. */
+function cartaOfferta(r, etichetta = "", rif = null) {
+  const o = r.offerta, gas = o.forn === "GAS", un = gas ? "Smc" : "kWh";
+  const prezzo = gas ? r.prezzoGas : r.prezzoEnergia;
+  const av = avvisoPrincipale(r);
+  const diff = rif && !o.attuale ? rif.centrale - r.centrale : null;
+  return `<article class="carta ${o.attuale ? "mia" : ""}" data-det="${h(o.id)}" role="button">
+    ${etichetta ? `<div class="etic">${etichetta}</div>` : ""}
+    <div class="row sp testa"><div class="min0"><div class="vend">${h(o.venditore || o.fornitore || "")}</div><div class="nome">${h(nomeBello(o.nome))}</div></div>
+      <div class="price"><div class="tot">${eur(r.centrale / 12, 0)}<small>/mese</small></div>
+      ${diff != null ? `<div class="sub ${diff > 0 ? "ok" : "bad"}">${diff > 0 ? "risparmi " + eur(diff, 0) : "+" + eur(-diff, 0)}/anno</div>` : `<div class="sub">${eur(r.centrale, 0)}/anno</div>`}</div></div>
+    <div class="quattro">
+      <div><b>${eur(r.centrale, 0)}</b><span>all'anno</span></div>
+      <div><b>${prezzo != null ? nf(prezzo, gas ? 3 : 3) : "—"}</b><span>€/${un}${gas ? "" : " con perdite"}</span></div>
+      <div><b>${eur(quotaFissaAnno(o) / 12, 2)}</b><span>quota fissa/mese</span></div>
+      <div><b>${h(durataBreve(o))}</b><span>prezzo</span></div>
+    </div>
+    ${av ? `<div class="pills"><span class="pill ${av.cls}">${h(av.t)}</span></div>` : ""}
+  </article>`;
+}
+
+/** Spesa mese per mese: barre toccabili (aprono la bolletta del mese). */
+function graficoMesi(mesi, unita) {
+  const max = Math.max(...mesi.map((m) => m.risultato.totale));
+  const corto = (e) => e.slice(0, 3);
+  return `<section class="sez"><h3>La tua spesa mese per mese</h3>
+    <p class="small mut" style="margin-top:0">${(unita === "kWh" ? S.utenza.luce : S.utenza.gas).mesi ? "Con i consumi mese per mese delle tue bollette." : "Consumi distribuiti sui mesi con i profili ARERA: carica una bolletta per usare i tuoi."} Tocca un mese per vedere la bolletta voce per voce.</p>
+    <div class="mesi-barre">${mesi.map((m, i) => `<div data-mese="${i}" role="button" class="${m.simulato ? "sim" : ""}" style="height:${Math.max(6, (m.risultato.totale / max) * 100)}%" title="${m.etichetta}: ${eur(m.risultato.totale)}"></div>`).join("")}</div>
+    <div class="mesi-et">${mesi.map((m) => `<span>${corto(m.etichetta)}</span>`).join("")}</div>
+    <table class="lista" style="margin-top:10px">${mesi.map((m, i) => `<tr data-mese="${i}" role="button"><td>${m.etichetta}</td><td class="r num mut">${nf(m.consumo, 0)} ${unita}</td><td class="r num"><b>${eur(m.risultato.totale, 0)}</b></td></tr>`).join("")}</table>
+  </section>`;
+}
+
+/** Consumo e potenza modificabili sulla schermata: ricalcola subito. */
+function barraRapida(forn) {
+  const u = S.utenza, pezzi = [];
+  const kw = [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 7, 8, 9, 10, 15];
+  if (forn !== "GAS" && u.luce.attiva) pezzi.push(`<div class="rq"><span class="rq-l">💡 Luce</span>
+      <div class="stepper"><button data-q="luce" data-d="-100" aria-label="meno">−</button><input id="qLuce" inputmode="numeric" value="${Math.round(consumoAnnuoU("LUCE"))}"><span>kWh/anno</span><button data-q="luce" data-d="100" aria-label="più">+</button></div>
+      <select id="qKw" aria-label="Potenza">${kw.map((k) => `<option value="${k}" ${k === u.luce.potenzaKw ? "selected" : ""}>${String(k).replace(".", ",")} kW</option>`).join("")}</select></div>`);
+  if (forn !== "LUCE" && u.gas.attiva) pezzi.push(`<div class="rq"><span class="rq-l">🔥 Gas</span>
+      <div class="stepper"><button data-q="gas" data-d="-50" aria-label="meno">−</button><input id="qGas" inputmode="numeric" value="${Math.round(consumoAnnuoU("GAS"))}"><span>Smc/anno</span><button data-q="gas" data-d="50" aria-label="più">+</button></div></div>`);
+  const fonte = (forn === "GAS" ? u.gas : u.luce).mesi ? "consumi mese per mese dalle tue bollette" : "consumi distribuiti sui mesi con i profili ARERA (più in inverno)";
+  return `<div class="rapida">${pezzi.join("")}
+    <label class="rq-res"><input type="checkbox" id="qRes" ${u.residente ? "checked" : ""}> residente</label>
+    <div class="small mut">${h(u.comune?.nome || "Comune?")} · ${fonte}</div></div>`;
+}
+/** Nuovo consumo annuo: se ho i mesi (da bollette o file) li riproporziono, così resta la stagionalità. */
+function impostaAnnuo(k, nuovo) {
+  const s = S.utenza[k];
+  if (!(nuovo > 0)) return;
+  if (s.mesi) {
+    const tot = Object.values(s.mesi).reduce((a, b) => a + b, 0) || 1;
+    s.mesi = Object.fromEntries(Object.entries(s.mesi).map(([m, v]) => [m, Math.round((v * nuovo / tot) * 10) / 10]));
+  }
+  s.annuo = nuovo; s.fonte = "Modificato a mano.";
+}
+function eventiBarraRapida() {
+  const ridisegna = () => { salva(); cache.clear(); const y = window.scrollY; VISTE[S.tab](); window.scrollTo(0, y); };
+  let t = null;
+  const ritarda = () => { clearTimeout(t); t = setTimeout(ridisegna, 700); };
+  $$("[data-q]").forEach((b) => (b.onclick = () => {
+    const k = b.dataset.q, inp = $(k === "luce" ? "#qLuce" : "#qGas");
+    const v = Math.max(k === "luce" ? 100 : 0, (pnum(inp.value) || 0) + Number(b.dataset.d));
+    inp.value = Math.round(v); impostaAnnuo(k, v); ritarda();
+  }));
+  $("#qLuce") && ($("#qLuce").onchange = (e) => { impostaAnnuo("luce", pnum(e.target.value)); ridisegna(); });
+  $("#qGas") && ($("#qGas").onchange = (e) => { impostaAnnuo("gas", pnum(e.target.value)); ridisegna(); });
+  $("#qKw") && ($("#qKw").onchange = (e) => { S.utenza.luce.potenzaKw = Number(e.target.value); ridisegna(); });
+  $("#qRes") && ($("#qRes").onchange = (e) => { S.utenza.residente = e.target.checked; ridisegna(); });
+}
+
+/** Inizio e fine del prezzo bloccato dell'offerta attuale (se li conosco). */
+function scadenzaAttuale(forn) {
+  const a = S.attuale[forn];
+  if (!a) return null;
+  let mesi = null, inizio = a.inizio || null;
+  if (a.tipo === "catalogo") mesi = eVariabile(a.offerta) ? null : a.offerta.durata;
+  else if (a.tipo === "cte") {
+    const c = S.cte.find((x) => x.id === a.id);
+    if (c && c.tipoPrezzo === "fisso") mesi = c.analisi?.durataMesi || null;
+    if (!inizio && c?.contrattoFirmato) {
+      const [g, m, y] = c.contrattoFirmato.split("/").map(Number);
+      inizio = meseSimulazione(dataAttivazione(`${y}-${String(m).padStart(2, "0")}-${String(g).padStart(2, "0")}`, forn).attivazione);
+    }
+  }
+  if (!mesi || !inizio) return mesi ? { mesi, inizio: null, fine: null } : null;
+  const [y, m] = inizio.split("-").map(Number), f = new Date(y, m - 1 + mesi, 1);
+  const fine = `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}`;
+  return { mesi, inizio, fine, mancano: (f - oggi()) / 864e5 };
+}
+
 async function vistaOfferte() {
+  if (S.lista) return vistaTutte();
+  const v = $("#vista"), u = U();
+  if (!S.catalogo) { v.innerHTML = `<div class="empty"><span class="spin"></span><p>Carico le offerte…</p></div>`; return; }
+  if (S.forn === "DUAL" && !(u.luce.attiva && u.gas.attiva)) S.forn = "LUCE";
+  if (S.forn !== "DUAL" && !(S.forn === "LUCE" ? u.luce.attiva : u.gas.attiva) && (u.luce.attiva || u.gas.attiva)) S.forn = u.luce.attiva ? "LUCE" : "GAS";
+  if (S.forn === "DUAL") return vistaDual();
+  if (!cache.has(chiave(S.forn))) { v.innerHTML = `<div class="empty"><span class="spin"></span><p>Calcolo le bollette di ogni offerta…</p></div>`; await attendi(); }
+  const R = calcolaClassifica(S.forn);
+  const lista = R.lista;
+  const att = lista.find((r) => r.offerta.attuale);
+  const altre = lista.filter((r) => !r.offerta.mia);
+  const aperte = altre.filter((r) => !riservataGruppo(r.offerta));
+  const best = aperte[0], fisso = aperte.find((r) => !eVariabile(r.offerta)), variab = aperte.find((r) => eVariabile(r.offerta));
+  const soglia = S.avvisi?.soglia || 30;
+  const nome = S.forn === "LUCE" ? "luce" : "gas";
+
+  let html = `<div class="intest">${segForn(u)}${barraRapida(S.forn)}</div>` + bannerNotifiche();
+  if (S.catalogo.data < isoGiorno(new Date(Date.now() - 2 * 86400000))) html += `<div class="avviso small">Offerte del ${dataIt(S.catalogo.data)}. ${S.aggiornando ? `<span id="avanz">${h(S.avanzamento || "Aggiorno…")}</span>` : `<button class="btn mini" id="aggOra">Scarica quelle di oggi</button>`}</div>`;
+
+  // la risposta
+  if (best) {
+    const sca = scadenzaAttuale(S.forn);
+    if (att) {
+      const risp = att.centrale - best.centrale;
+      const conviene = risp >= soglia;
+      html += `<section class="verdetto ${conviene ? "si" : "no"}">
+        <div class="v-tit">${conviene ? `Puoi risparmiare <b>${eur(risp, 0)}</b> all'anno` : risp > 0 ? `Non ti conviene cambiare` : `La tua offerta è la migliore`}</div>
+        <div class="v-sub">Con <b>${h(nomeBello(att.offerta.nome))}</b> paghi circa <b>${eur(att.centrale / 12, 0)} al mese</b> (${eur(att.centrale, 0)} all'anno)${risp > 0 ? `; la più economica costa ${eur(best.centrale / 12, 0)} al mese.` : "."}${!conviene && risp > 0 ? ` Risparmieresti solo ${eur(risp, 0)} all'anno.` : ""}</div>
+        ${sca?.fine ? `<div class="v-sub">Il tuo prezzo è bloccato fino a <b>${meseIt(sca.fine)}</b>${sca.mancano < 60 ? ` — <b class="bad">scade tra poco: è il momento di confrontare</b>` : ""}.</div>` : ""}
+      </section>`;
+    } else {
+      html += `<section class="verdetto"><div class="v-tit">Quanto paghi oggi di ${nome}?</div>
+        <div class="v-sub">Carica una bolletta o il contratto: leggo consumi e offerta e ti dico quanto risparmi davvero.</div>
+        <button class="btn full" id="caricaDoc">📄 Carica bolletta o contratto</button></section>`;
+    }
+    const scelte = [];
+    const aggiungi = (r, et) => { if (r && !scelte.some((x) => x.r === r)) scelte.push({ r, et }); };
+    aggiungi(best, "🏆 La più economica");
+    aggiungi(fisso, "🔒 Miglior prezzo fisso");
+    aggiungi(variab, "📈 Miglior prezzo variabile");
+    html += scelte.map((x) => cartaOfferta(x.r, x.et, att)).join("");
+    html += `<button class="btn sec full" id="tutte">Vedi tutte le ${altre.length} offerte ${nome} ›</button>`;
+  }
+  // le offerte che tengo d'occhio: attuale, CTE caricate, offerte seguite
+  const seguite = S.seguite.filter((f) => f.forn === S.forn).map((f) => lista.find((r) => r.offerta.id === f.id)).filter(Boolean);
+  const mie = [...(att ? [att] : []), ...lista.filter((r) => r.offerta.mia && !r.offerta.attuale), ...seguite.filter((r) => !r.offerta.mia)];
+  html += `<h2 style="margin-top:18px">Sott'occhio</h2>`;
+  html += mie.length ? mie.map((r) => cartaOfferta(r, r.offerta.attuale ? "📌 La tua offerta attuale" : r.offerta.mia ? "📄 Caricata da te" : "★ Seguita", r.offerta.attuale ? null : att)
+      .replace("</article>", `${r.offerta.attuale ? "" : `<button class="btn ghost mini togli" data-togli="${h(r.offerta.id)}">Togli da qui</button>`}</article>`)).join("")
+    : `<p class="small mut">Qui tieni le offerte che vuoi controllare: quelle che carichi (CTE, contratti) e quelle che segui con ★ nel dettaglio.</p>`;
+  html += `<div class="row" style="margin-top:6px"><button class="btn sec" id="caricaDoc2">📄 Carica un'offerta (PDF)</button></div>`;
+  v.innerHTML = html;
+
+  eventiBarraRapida();
+  $$("#sForn button").forEach((b) => (b.onclick = () => { S.forn = b.dataset.v; vistaOfferte(); }));
+  $("#aggOra") && ($("#aggOra").onclick = () => aggiorna(true));
+  $("#notLette") && ($("#notLette").onclick = (e) => { e.stopPropagation(); S.notifiche.forEach((x) => (x.letta = true)); salva(); vistaOfferte(); });
+  $("#tutte") && ($("#tutte").onclick = () => { S.lista = true; S.quante = 25; vistaTutte(); window.scrollTo(0, 0); });
+  $("#caricaDoc") && ($("#caricaDoc").onclick = () => $("#fileBolletta").click());
+  $("#caricaDoc2").onclick = () => $("#fileBolletta").click();
+  $$("[data-togli]").forEach((b) => (b.onclick = (e) => {
+    e.stopPropagation();
+    const id = b.dataset.togli;
+    const c = S.cte.find((x) => x.id === id);
+    if (c) c.incluso = false; else S.seguite = S.seguite.filter((x) => x.id !== id);
+    salva(); cache.clear(); toast("Tolta dalle offerte sott'occhio"); vistaOfferte();
+  }));
+  $$("[data-det]").forEach((c) => c.addEventListener("click", () => vistaDettaglio(c.dataset.det)));
+}
+
+async function vistaTutte() {
   const v = $("#vista"), u = U();
   if (!S.catalogo) { v.innerHTML = `<div class="empty"><span class="spin"></span><p>Carico le offerte…</p></div>`; return; }
   if (S.forn === "DUAL") { if (u.luce.attiva && u.gas.attiva) return vistaDual(); S.forn = "LUCE"; }
@@ -421,9 +619,7 @@ async function vistaOfferte() {
   const rif = R.lista.filter((r) => r.offerta.mia);
   const vecchio = S.catalogo.data < isoGiorno(new Date(Date.now() - 2 * 86400000));
 
-  let html = `<div class="intest">${segForn(u)}
-    <button class="profilo-btn" id="vaiProfilo"><span>${h(u.comune?.nome || "Comune?")} · ${consumo}/anno · da ${meseIt(u.ingresso)}</span><b>Modifica</b></button></div>`;
-  html += bannerNotifiche();
+  let html = `<div class="intest"><button class="btn ghost" id="indietro">‹ Torna al risparmio</button>${segForn(u)}${barraRapida(S.forn)}</div>`;
   if (vecchio) html += `<div class="avviso small">Offerte del ${dataIt(S.catalogo.data)}. ${S.aggiornando ? `<span id="avanz">${h(S.avanzamento || "Aggiorno…")}</span>` : `<button class="btn mini" id="aggOra">Scarica quelle di oggi</button>`}</div>`;
 
   // la migliore
@@ -451,8 +647,8 @@ async function vistaOfferte() {
     const o = r.offerta, pos = R.lista.indexOf(r) + 1, sc = scadenza(o, oggiIso());
     if (r === migliore && !S.cerca) continue;
     html += `<article class="offer ${o.mia ? "mia" : ""}" data-det="${h(o.id)}" role="button">
-      <div class="row sp testa"><div class="min0"><div class="vend">${h(o.venditore)} ${badgeFornitore(o)}</div><div class="nome">${h(o.nome)}</div></div>
-        <div class="price"><div class="tot">${eur(r.centrale, 0)}</div><div class="sub">${r.centrale >= best ? "+" + eur(r.centrale - best, 0) : "−" + eur(best - r.centrale, 0)} vs migliore</div></div></div>
+      <div class="row sp testa"><div class="min0"><div class="vend">${h(o.venditore)} ${badgeFornitore(o)}</div><div class="nome">${h(nomeBello(o.nome))}</div></div>
+        <div class="price"><div class="tot">${eur(r.centrale / 12, 0)}<small>/mese</small></div><div class="sub">${eur(r.centrale, 0)}/anno · ${r.centrale >= best ? "+" + eur(r.centrale - best, 0) : "−" + eur(best - r.centrale, 0)}</div></div></div>
       <div class="riga small mut">${S.forn === "LUCE" && !o.stg && stgR ? vsSTG(r.centrale, stgR) + " · " : ""}${eVariabile(o) ? "Variabile" : "Fisso"} · ${nf(r.costoMedio, 3)} €/${unita} tutto compreso${energiaTxt(r.prezzoEnergia, r.perdite)} · ${pos}° posto${sc ? (sc.giorni < 0 ? ` · <b class="bad">scaduta</b>` : sc.giorni <= 7 ? ` · <b class="bad">firma entro ${dataIt(sc.al)}</b>` : "") : ""}</div>
       ${pillole(r)}</article>`;
   }
@@ -468,7 +664,8 @@ async function vistaOfferte() {
 
   $("#vaiNet") && ($("#vaiNet").onclick = () => vai("internet"));
   $("#vaiStg") && ($("#vaiStg").onclick = () => vistaSTG());
-  $("#vaiProfilo").onclick = () => vai("profilo");
+  $("#indietro").onclick = () => { S.lista = false; vistaOfferte(); window.scrollTo(0, 0); };
+  eventiBarraRapida();
   $$("#sForn button").forEach((b) => (b.onclick = () => { S.forn = b.dataset.v; S.quante = 25; vistaOfferte(); }));
   $$("[data-f]").forEach((b) => (b.onclick = () => { S.filtri[b.dataset.f] = !S.filtri[b.dataset.f]; LS.set("filtri", S.filtri); S.quante = 25; vistaOfferte(); }));
   $("#cerca").oninput = (e) => { clearTimeout(vistaOfferte._t); vistaOfferte._t = setTimeout(() => { S.cerca = e.target.value.trim(); S.quante = 25; vistaOfferte().then(() => { const c = $("#cerca"); c.focus(); c.setSelectionRange(c.value.length, c.value.length); }); }, 350); };
@@ -570,8 +767,10 @@ function vistaDettaglio(id, scenario = "centrale") {
   const rec = recensioni(o);
   const icona = { piu: "✓", attenzione: "⚠", info: "ℹ" };
   let html = `<button class="btn ghost" id="indietro">‹ Indietro</button>
-    <section class="hero"><div class="vend">${h(o.venditore)} ${badgeFornitore(o)}</div><h2>${h(o.nome)}</h2>
-      <div class="big-tot">${eur(tot, 0)}<span> all'anno · ${eur(tot / 12, 0)} al mese</span></div>
+    <section class="hero"><div class="vend">${h(o.venditore || "")} ${badgeFornitore(o)}</div><h2>${h(nomeBello(o.nome))}</h2>
+      <div class="big-tot">${eur(tot / 12, 0)}<span> al mese in media · ${eur(tot, 0)} all'anno</span></div>
+      ${(() => { const a = R.lista.find((r) => r.offerta.attuale); if (!a || o.attuale) return ""; const d = a.centrale - tot;
+        return `<div class="conf"><span>rispetto alla tua offerta attuale (${eur(a.centrale / 12, 0)}/mese)</span><b class="${d > 0 ? "ok" : "bad"}">${d > 0 ? "risparmi " + eur(d, 0) : "spendi " + eur(-d, 0) + " in più"} all'anno</b></div>`; })()}
       <div class="small mut">${eVariabile(o) ? "Prezzo variabile" : "Prezzo fisso"} · ${nf((tot - altro) / cons, 3)} €/${unita} tutto compreso${pos >= 0 ? ` · ${pos + 1}° su ${R.lista.length}` : ""}${best && pos > 0 && !o.mia ? ` · +${eur(R.lista[pos].centrale - best.centrale, 0)} rispetto alla migliore` : ""}</div>
       ${o.forn === "LUCE" && !o.stg ? (() => { const st = statoPerdite(o), pe = mesi.reduce((a, m) => a + (m.risultato.energia || 0), 0) / cons;
         return st ? `<div class="small" style="margin-top:6px">Prezzo dell'energia con le perdite di rete: <b>${nf(pe, 4)} €/kWh</b>. <span class="${st.chiave === "non-dichiarate" ? "bad" : "mut"}">${h(st.testo)}</span></div>` : ""; })() : ""}
@@ -583,7 +782,8 @@ function vistaDettaglio(id, scenario = "centrale") {
         return b ? `<div class="conf"><span>La bolletta del ${dataIt(b.al)} dice: speso negli ultimi 12 mesi</span><b>${eur(b.spesaAnnua, 0)}</b></div>
           <div class="small mut">Se è molto diverso dalla stima, controlla i consumi nel profilo: la bolletta riguarda consumi e prezzi passati.</div>` : ""; })() : ""}
     </section>
-    ${o.stg ? "" : boxAttivazione(o, u)}
+    ${graficoMesi(mesi, unita)}
+    ${o.mia ? "" : `<button class="btn ${S.seguite.some((x) => x.id === o.id) ? "" : "sec"} full" id="segui">${S.seguite.some((x) => x.id === o.id) ? "★ Sott'occhio (tocca per togliere)" : "☆ Tienila sott'occhio: avvisami se cambia"}</button>`}
     <section class="sez"><h3>In breve</h3>
       ${cp.length ? `<ul class="breve">${cp.map((c) => `<li class="${c.tipo}"><span class="ic">${icona[c.tipo]}</span><div><b>${h(c.breve)}</b><div class="small">${h(c.testo)}</div></div></li>`).join("")}</ul>`
         : `<p class="small mut">${o.mia ? "Per la tua CTE controlla sconti e penali sul documento." : "Nessuno sconto, vincolo o condizione particolare dichiarati al Portale."}</p>`}
@@ -598,7 +798,7 @@ function vistaDettaglio(id, scenario = "centrale") {
         Hai 14 giorni per ripensarci dopo la firma. Se un venditore smette di operare, la fornitura non si interrompe: passi in automatico a un servizio di ultima istanza finché non scegli un altro fornitore.</p>
         <p>Quello che cambia è il servizio: assistenza, puntualità e chiarezza delle bollette, gestione dei conguagli e delle nuove condizioni a scadenza. Per questo conviene leggere le recensioni recenti, verificare che il venditore abbia un numero e una sede raggiungibili, e conservare la CTE firmata.</p></details>`}
     </section>`}
-    ${o.mia ? "" : `<button class="btn ${S.seguite.some((x) => x.id === o.id) ? "" : "sec"} full" id="segui">${S.seguite.some((x) => x.id === o.id) ? "★ Segui questa offerta (attivo)" : "☆ Segui questa offerta: avvisami se cambia"}</button>`}
+    ${o.stg ? "" : `<details class="sez"><summary><b>Se la scegli: quando partirebbe</b></summary>${boxAttivazione(o, u).replace(/^<section class="sez">/, "").replace(/<\/section>$/, "")}</details>`}
     <nav class="jump"><a href="#s-sconti">Sconti e penali</a><a href="#s-prezzi">Prezzi</a><a href="#s-info">Condizioni</a><a href="#s-calc">Bolletta su misura</a><a href="#s-mesi">12 bollette</a></nav>`;
   if (avvisi.length) html += `<div class="warn small"><b>Da sapere</b><ul>${avvisi.map((x) => `<li>${h(x)}</li>`).join("")}</ul></div>`;
   html += sezioneScontiPenali(o, sp);
@@ -611,7 +811,7 @@ function vistaDettaglio(id, scenario = "centrale") {
     ${L ? `<details><summary class="small">Consumo per fascia (facoltativo)</summary><div class="row">${["F1", "F2", "F3"].map((f) => `<div><label>${f} kWh</label><input inputmode="decimal" data-bf="${f}"></div>`).join("")}</div></details>` : ""}
     <button class="btn full" id="bCalc" style="margin-top:10px">Calcola la bolletta</button><div id="bRis"></div></section>
     <section class="sez" id="s-mesi"><h3>Le 12 bollette mese per mese</h3>`;
-  html += mesi.map((m, i) => `<details class="m" ${i === 0 ? "open" : ""}><summary><span>${m.etichetta} ${badge(m.simulato ? "SIMULATO" : "REALE")}</span>
+  html += mesi.map((m, i) => `<details class="m" id="m-${i}"><summary><span>${m.etichetta} ${badge(m.simulato ? "SIMULATO" : "REALE")}</span>
       <span class="num">${eur(m.risultato.totale)}</span></summary><div>
       <div class="small mut" style="margin-bottom:6px">Consumo ${nf(m.consumo, 1)} ${unita} · ${m.periodo.giorni} giorni · ${i === 0 ? "prima bolletta" : `mese ${i + 1} di fornitura`}</div>
       ${tabellaVoci(m.risultato)}${tabellaApplicati(m.applicati)}
@@ -629,6 +829,7 @@ function vistaDettaglio(id, scenario = "centrale") {
   $$(".jump a").forEach((a) => (a.onclick = (e) => { e.preventDefault(); $(a.getAttribute("href")).scrollIntoView({ behavior: "smooth", block: "start" }); }));
   $$(".vaiProf").forEach((a) => (a.onclick = (e) => { e.preventDefault(); vai("profilo"); }));
   $$("[data-sc]").forEach((b) => (b.onclick = () => vistaDettaglio(id, b.dataset.sc)));
+  $$("[data-mese]").forEach((b) => (b.onclick = () => { const d = $("#m-" + b.dataset.mese); d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }));
   $("#aFirma") && ($("#aFirma").onchange = (e) => { S.firma = e.target.value || null; vistaDettaglio(id, scenario); });
   $("#aAnt") && ($("#aAnt").onchange = (e) => { S.anticipata = e.target.checked; vistaDettaglio(id, scenario); });
   $("#aUsa") && ($("#aUsa").onclick = () => { S.utenza.ingresso = $("#aUsa").dataset.mese; salva(); cache.clear(); toast(`Simulazione dal ${meseIt(S.utenza.ingresso)}`); vistaDettaglio(id, scenario); });
@@ -678,6 +879,14 @@ function registraGiorno() {
       notifica(`${forn === "LUCE" ? "Luce" : "Gas"}: ${best.offerta.venditore} — ${best.offerta.nome} ti fa risparmiare ${eur(rif.centrale - best.centrale, 0)} all'anno rispetto ${rif.offerta.attuale ? "alla tua offerta attuale" : "alle Tutele Graduali"}.`, "risparmio", best.offerta.id);
     }
   }
+  // fine del prezzo bloccato dell'offerta attuale: avviso 60 giorni prima
+  for (const forn of ["LUCE", "GAS"]) {
+    const sca = scadenzaAttuale(forn), a = S.attuale[forn];
+    if (sca?.fine && sca.mancano >= 0 && sca.mancano <= 60 && a.avvisoFine !== sca.fine) {
+      notifica(`${forn === "LUCE" ? "Luce" : "Gas"}: il prezzo bloccato della tua offerta finisce a ${meseIt(sca.fine)}. Dopo il venditore può cambiarlo: è il momento di confrontare.`, "attenzione");
+      a.avvisoFine = sca.fine;
+    }
+  }
   // offerte seguite
   const perId = new Map(S.catalogo.offerte.map((o) => [o.id, o]));
   for (const f of S.seguite) {
@@ -723,7 +932,7 @@ function sezioneAvvisi() {
   let html = `<h2>Avvisi</h2><div class="card small">
     <label class="sw"><span>Avvisami quando un'offerta mi fa risparmiare almeno</span><input type="checkbox" id="avAtt" ${S.avvisi.attivi ? "checked" : ""}></label>
     <div class="row"><input inputmode="numeric" id="avSoglia" value="${S.avvisi.soglia}" style="max-width:110px"><span>€ all'anno rispetto alla mia offerta attuale</span></div>
-    <p class="mut">Il controllo avviene ogni giorno quando apri l'app e si scaricano le offerte. Per seguire un'offerta tocca ★ nel suo dettaglio: ti avviso se cambia prezzo, se sta per scadere o se esce dal mercato.</p>
+    <p class="mut">Il controllo avviene ogni giorno quando apri l'app e si scaricano le offerte. Per tenere un'offerta sott'occhio tocca ☆ nel suo dettaglio: ti avviso se cambia prezzo, se sta per scadere o se esce dal mercato. Ti avviso anche 2 mesi prima che finisca il prezzo bloccato della tua offerta.</p>
     ${S.seguite.length ? `<div class="sub-h">Offerte che segui</div>${S.seguite.map((f) => `<div class="row sp" style="margin:4px 0"><span>${h(f.venditore)} — ${h(f.nome)}${f.sparita ? " <b class=\"bad\">(non più in vendita)</b>" : ""}</span><span class="num">${f.tot ? eur(f.tot, 0) : ""}</span></div>`).join("")}` : ""}
   </div>`;
   if (st.length) {
@@ -1080,14 +1289,19 @@ function applicaBolletteAlProfilo() {
 
 function sezioneBollette() {
   const righe = [...S.bollette].sort((a, b) => (b.al || "").localeCompare(a.al || ""));
-  let html = `<section class="sez"><h3>La tua bolletta</h3>
-    <p class="small mut" style="margin-top:0">Carica una o più bollette in PDF: leggo consumi, potenza, comune e la tua offerta attuale, e ti dico quanto risparmi davvero cambiando.</p>
-    <button class="btn full" id="addBoll">📄 Carica bollette (PDF)</button>`;
+  let html = `<section class="sez"><h3>Carica un documento</h3>
+    <p class="small mut" style="margin-top:0">Bolletta, contratto o CTE in PDF: capisco da solo cos'è. Dalle bollette prendo consumi mese per mese, potenza e la tua offerta; dai contratti e dalle CTE prezzi, sconti e penali. Il PDF resta sul telefono.</p>
+    <button class="btn full" id="addBoll">📄 Carica documento (PDF)</button>
+    <button class="btn ghost full" id="addMan">oppure inserisci un'offerta a mano</button>`;
   for (const forn of ["LUCE", "GAS"]) {
     const a = S.attuale[forn], o = offertaAttuale(forn);
     if (!a) continue;
-    html += `<div class="row sp small" style="margin-top:10px"><span>${FORN_NOME[forn]}: <b>${h(o ? (o.stg ? "Tutele Graduali (STG)" : `${o.venditore} — ${o.nome}`) : "offerta non più disponibile")}</b></span>
-      <button class="btn ghost mini" data-via-att="${forn}">Togli</button></div>`;
+    const sca = scadenzaAttuale(forn);
+    html += `<div class="card" style="margin-top:12px"><div class="sub-h" style="margin-top:0">📌 La tua offerta attuale · ${FORN_NOME[forn]}</div>
+      <b>${h(o ? (o.stg ? "Tutele Graduali (STG)" : `${o.venditore || ""} — ${nomeBello(o.nome)}`) : "offerta non più disponibile")}</b>
+      <div class="row" style="margin-top:6px;align-items:end"><div><label style="margin-top:0">Fornitura iniziata (mese)</label><input type="month" data-inizio="${forn}" value="${h(a.inizio || sca?.inizio || "")}"></div>
+        <div class="small">${sca?.fine ? `Prezzo bloccato fino a <b>${meseIt(sca.fine)}</b>` : sca?.mesi ? `Prezzo bloccato ${sca.mesi} mesi: indica l'inizio` : eVariabile(o || {}) ? "Prezzo variabile" : ""}</div></div>
+      <button class="btn ghost mini" data-via-att="${forn}">Non è più la mia offerta</button></div>`;
   }
   if (righe.length) html += `<details class="small" style="margin-top:8px"><summary>${righe.length} bollett${righe.length > 1 ? "e" : "a"} salvat${righe.length > 1 ? "e" : "a"}</summary>
     <table class="lista">${righe.map((b) => `<tr><td>${FORN_NOME[b.forn]} ${b.dal ? `${dataIt(b.dal)} – ${dataIt(b.al)}` : h(b.file)}<div class="frase">${b.consumo != null ? nf(b.consumo, 1) + (b.forn === "LUCE" ? " kWh" : " Smc") : ""}${b.totale != null ? " · " + eur(b.totale) : ""}</div></td>
@@ -1096,6 +1310,7 @@ function sezioneBollette() {
 }
 function eventiBollette() {
   $("#addBoll").onclick = () => $("#fileBolletta").click();
+  $$("[data-inizio]").forEach((i) => (i.onchange = () => { const a = S.attuale[i.dataset.inizio]; if (a) { a.inizio = i.value || null; salva(); cache.clear(); vistaCte(); } }));
   $$("[data-via-att]").forEach((b) => (b.onclick = () => { delete S.attuale[b.dataset.viaAtt]; salva(); cache.clear(); vistaCte(); }));
   $$("[data-del-boll]").forEach((b) => (b.onclick = () => { S.bollette = S.bollette.filter((x) => x.id !== b.dataset.delBoll); salva(); vistaCte(); }));
 }
@@ -1111,10 +1326,7 @@ const descrCte = (o) => descrizionePrezzo(daCte(o));
 
 function vistaCte() {
   const v = $("#vista");
-  let html = sezioneBollette() + sezioneAltri() + `<h2>Le CTE</h2><p class="small mut" style="margin-top:0">Hai una CTE che non trovi nell'elenco, o vuoi confrontare la tua offerta attuale?
-    Caricala: la confronto con tutte le offerte del Portale, con le stesse regole e gli stessi consumi.</p>
-    <div class="row"><button class="btn" id="addPdf">📄 Carica CTE o contratto (PDF)</button><button class="btn sec" id="addMan">Inserisci a mano</button></div>
-    <p class="small mut">Puoi selezionare più PDF insieme. Il PDF viene letto sul telefono, senza inviarlo a nessuno.</p>`;
+  let html = sezioneBollette() + sezioneAltri() + (S.cte.length ? `<h2>Offerte caricate da te</h2><p class="small mut" style="margin-top:0">L'interruttore decide se l'offerta resta sott'occhio nella schermata Risparmio.</p>` : "");
   for (const tipo of ["LUCE", "GAS"]) {
     const lista = S.cte.filter((o) => o.fornitura === tipo);
     if (!lista.length) continue;
@@ -1133,11 +1345,9 @@ function vistaCte() {
           <button class="btn del" data-del="${o.id}">Elimina</button></div></div>`;
     }
   }
-  if (!S.cte.length) html += `<div class="empty">Nessuna CTE caricata.</div>`;
   v.innerHTML = html;
   eventiBollette();
   eventiAltri();
-  $("#addPdf").onclick = () => $("#filePdf").click();
   $("#addMan").onclick = () => editor(nuovaCte("LUCE"));
   $$("[data-inc]").forEach((c) => (c.onchange = () => { S.cte.find((o) => o.id === c.dataset.inc).incluso = c.checked; salva(); cache.clear(); vistaCte(); }));
   $$("[data-mod]").forEach((b) => (b.onclick = () => editor(structuredClone(S.cte.find((o) => o.id === b.dataset.mod)))));
@@ -1416,56 +1626,52 @@ function vistaProfilo() {
     `<div><label>${m.slice(0, 3)}</label><input inputmode="decimal" data-${pref}="${i + 1}" value="${nf(vals[i + 1], 1)}" class="${mio ? "" : "tip"}"></div>`).join("")}</div>`;
   const mesiOpt = Array.from({ length: 13 }, (_, i) => { const d = new Date(oggi().getFullYear(), oggi().getMonth() + i, 1); return ymDi(d); });
   const zone = ["B", "C", "D", "E", "F"];
+  const kwOpt = [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 7, 8, 9, 10, 15].map((k) => `<option value="${k}" ${k === u.luce.potenzaKw ? "selected" : ""}>${String(k).replace(".", ",")} kW</option>`).join("");
   $("#vista").innerHTML = `
-  <section class="sez"><h3>I tuoi consumi reali</h3>
-    <p class="small mut" style="margin-top:0">Il modo più preciso: scarica il file dei consumi dal <a href="https://www.consumienergia.it" target="_blank" rel="noopener">Portale Consumi ARERA</a>
-      (accesso con SPID, sezione «I miei consumi» → scarica CSV) e caricalo qui. Con la luce a contatore elettronico ricavo anche la tua ripartizione F1/F2/F3 reale.
-      Vanno bene anche i file di e-distribuzione e del distributore gas. Il file resta sul telefono.</p>
-    <div class="row"><button class="btn sec" data-csv="LUCE">💡 File consumi luce</button><button class="btn sec" data-csv="GAS">🔥 File consumi gas</button></div>
-    <div class="small mut" style="margin-top:6px">Oppure carica le bollette in «La mia offerta»: ricostruisco i consumi dai periodi fatturati.</div>
-  </section>
-  <section class="sez"><h3>Consumi usati nei confronti</h3>
-    ${u.luce.attiva ? `<p class="small">💡 <b>${nf(consumoAnnuoU("LUCE"), 0)} kWh all'anno</b> — ${h(u.luce.fonte || "valore del profilo (non ancora da bolletta o file)")}</p>` : ""}
-    ${u.gas.attiva ? `<p class="small">🔥 <b>${nf(consumoAnnuoU("GAS"), 0)} Smc all'anno</b> — ${h(u.gas.fonte || "valore del profilo (non ancora da bolletta o file)")}</p>` : ""}
-  </section>
-  <div class="card"><h3>Dove e quando</h3>
+  <div class="card"><h3>Casa</h3>
     <label>Comune della fornitura</label><input id="pComune" value="${h(u.comune ? `${u.comune.nome} (${u.comune.sigla})` : "")}" autocomplete="off" placeholder="Scrivi il nome del comune">
     <div id="pSugg" class="sugg"></div>
-    <div class="small mut">Serve per le offerte disponibili nella tua zona, le tariffe di rete del gas, l'addizionale regionale e la zona climatica.</div>
+    <div class="sw"><span>Abitazione di residenza</span><input type="checkbox" id="pRes" ${u.residente ? "checked" : ""}></div></div>
+
+  <div class="card"><div class="sw"><h3 style="margin:0">💡 Luce</h3><input type="checkbox" id="lAtt" ${u.luce.attiva ? "checked" : ""}></div>
+    <div class="row"><div><label>Consumo annuo (kWh)</label><input inputmode="decimal" id="lKwh" value="${nf(u.luce.annuo, 0)}"></div>
+      <div><label>Potenza</label><select id="lKw">${kwOpt}</select></div></div>
+    <div class="small mut">${h(u.luce.fonte || "Lo trovi in bolletta alla voce «consumo annuo».")}</div></div>
+
+  <div class="card"><div class="sw"><h3 style="margin:0">🔥 Gas</h3><input type="checkbox" id="gAtt" ${u.gas.attiva ? "checked" : ""}></div>
+    <div class="row"><div><label>Consumo annuo (Smc)</label><input inputmode="decimal" id="gSmc" value="${nf(u.gas.annuo, 0)}"></div>
+      <div><label>Uso del gas</label><select id="gUso">
+      <option value="cottura" ${u.gas.uso === "cottura" ? "selected" : ""}>Cucina e acqua calda</option>
+      <option value="entrambi" ${u.gas.uso === "entrambi" ? "selected" : ""}>Anche riscaldamento</option>
+      <option value="riscaldamento" ${u.gas.uso === "riscaldamento" ? "selected" : ""}>Solo riscaldamento</option></select></div></div>
+    <div class="small mut">${h(u.gas.fonte || "Lo trovi in bolletta alla voce «consumo annuo».")}</div></div>
+
+  <button class="btn full" id="pSalva">Salva e ricalcola</button>
+
+  <details class="card avanzate"><summary><b>Avanzate</b> <span class="small mut">consumi mese per mese, fasce, pagamento, canone RAI</span></summary>
+    <h3 style="margin-top:12px">Consumi reali da file</h3>
+    <p class="small mut" style="margin-top:0">Scarica il file dei consumi dal <a href="https://www.consumienergia.it" target="_blank" rel="noopener">Portale Consumi ARERA</a> (SPID → «I miei consumi» → CSV) e caricalo qui: ricavo i consumi mese per mese e le fasce reali.</p>
+    <div class="row"><button class="btn sec" data-csv="LUCE">💡 File consumi luce</button><button class="btn sec" data-csv="GAS">🔥 File consumi gas</button></div>
     <label>Passaggio al nuovo fornitore da</label><select id="pIng">${mesiOpt.map((m) => `<option value="${m}" ${m === ing ? "selected" : ""}>${meseIt(m)}</option>`).join("")}</select>
-    <div class="small mut">Primo mese di fornitura con la nuova offerta. Di solito il cambio avviene dal primo giorno del mese successivo alla firma.</div>
     <label>Situazione</label><select id="pSit">${Object.entries(SITUAZIONI).map(([k, t]) => `<option value="${k}" ${u.situazione === k ? "selected" : ""}>${t}</option>`).join("")}</select>
-    <div class="sw"><span>Abitazione di residenza</span><input type="checkbox" id="pRes" ${u.residente ? "checked" : ""}></div>
     <div class="sw"><span>Accetto la bolletta online / via email</span><input type="checkbox" id="pWeb" ${u.bollettaWeb ? "checked" : ""}></div>
     <div class="sw"><span>Pago con domiciliazione bancaria</span><input type="checkbox" id="pDom" ${u.domiciliazione ? "checked" : ""}></div>
-    <div class="small mut">Molti sconti valgono solo con bolletta online o domiciliazione: se non li scegli, non li conto.</div></div>
-
-  <div class="card"><div class="sw"><h3 style="margin:0">Luce</h3><input type="checkbox" id="lAtt" ${u.luce.attiva ? "checked" : ""}></div>
-    <label>Consumo annuo (kWh)</label><input inputmode="decimal" id="lKwh" value="${nf(u.luce.annuo, 0)}">
-    <div class="small mut">In bolletta: «consumo annuo». Se scrivi i mesi qui sotto, conta la loro somma.</div>
-    <label>Potenza impegnata (kW)</label><select id="lKw">${[1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 7, 8, 9, 10, 15].map((k) => `<option value="${k}" ${k === u.luce.potenzaKw ? "selected" : ""}>${String(k).replace(".", ",")}</option>`).join("")}</select>
-    <div class="sw"><span>Canone RAI in bolletta</span><input type="checkbox" id="lRai" ${u.luce.canoneRai ? "checked" : ""}></div>
-    <div class="small mut" style="margin-top:8px">Ogni offerta luce è sempre confrontata con il Servizio a Tutele Graduali di ${h(gestoreSTG(u))}.</div>
-    <label>Quota fissa STG (€ all'anno, facoltativa)</label><input inputmode="decimal" id="lStgQ" value="${h(nv(u.luce.stgQuota))}" placeholder="vuoto = ${nf(CTX().E.gamma, 2)} (valore ARERA in bolletta)">
-    <div class="small mut">Lascia vuoto: il valore ARERA riproduce al centesimo la bolletta STG Hera. Cambialo solo se la tua bolletta STG riporta una quota fissa diversa (importo al mese × 12).</div>
-    <label>Consumo per fascia (%)</label>
+    <div class="small mut">Molti sconti valgono solo con bolletta online o domiciliazione: se non li scegli, non li conto.</div>
+    <div class="sw"><span>Canone RAI nella bolletta luce</span><input type="checkbox" id="lRai" ${u.luce.canoneRai ? "checked" : ""}></div>
+    <label>Consumo luce per fascia (%)</label>
     <div class="row">${["F1", "F2", "F3"].map((f) => `<div><label style="margin:0">${f}</label><input inputmode="decimal" data-rip="${f}" value="${nf(u.luce.ripartizione[f] * 100, 1)}"></div>`).join("")}</div>
-    <label>Consumi mese per mese (kWh) — ${u.luce.mesi ? "<b>i tuoi</b>" : "stimati dal consumo annuo"}</label>
+    <label>Luce mese per mese (kWh) — ${u.luce.mesi ? "<b>i tuoi</b>" : "stimati dal consumo annuo"}</label>
     ${griglia(cl, "pl", !!u.luce.mesi)}
-    <div class="row" style="margin-top:6px"><button class="btn sec mini" id="lReset">${u.luce.mesi ? "Torna alla stima dal consumo annuo" : "Modifica un mese e premi Salva"}</button></div></div>
-
-  <div class="card"><div class="sw"><h3 style="margin:0">Gas</h3><input type="checkbox" id="gAtt" ${u.gas.attiva ? "checked" : ""}></div>
-    <label>Consumo annuo (Smc)</label><input inputmode="decimal" id="gSmc" value="${nf(u.gas.annuo, 0)}">
-    <label>Uso del gas</label><select id="gUso">
-      <option value="cottura" ${u.gas.uso === "cottura" ? "selected" : ""}>Cucina e acqua calda</option>
-      <option value="entrambi" ${u.gas.uso === "entrambi" ? "selected" : ""}>Riscaldamento, cucina e acqua calda</option>
-      <option value="riscaldamento" ${u.gas.uso === "riscaldamento" ? "selected" : ""}>Solo riscaldamento</option></select>
-    <label>Zona climatica</label><select id="gZona">${zone.map((z) => `<option ${z === u.gas.zona ? "selected" : ""}>${z}</option>`).join("")}</select>
-    <div class="small mut">Decide come si distribuisce il riscaldamento nei mesi (profili ufficiali ARERA). Proposta in automatico dal comune.</div>
-    <label>Consumi mese per mese (Smc) — ${u.gas.mesi ? "<b>i tuoi</b>" : "stimati dal consumo annuo"}</label>
+    <div class="row" style="margin-top:6px"><button class="btn sec mini" id="lReset">${u.luce.mesi ? "Torna alla stima dal consumo annuo" : "Modifica un mese e premi Salva"}</button></div>
+    <label>Zona climatica (gas)</label><select id="gZona">${zone.map((z) => `<option ${z === u.gas.zona ? "selected" : ""}>${z}</option>`).join("")}</select>
+    <label>Gas mese per mese (Smc) — ${u.gas.mesi ? "<b>i tuoi</b>" : "stimati dal consumo annuo"}</label>
     ${griglia(cg, "pg", !!u.gas.mesi)}
-    <div class="row" style="margin-top:6px"><button class="btn sec mini" id="gReset">${u.gas.mesi ? "Torna alla stima dal consumo annuo" : "Modifica un mese e premi Salva"}</button></div></div>
-  <button class="btn full" id="pSalva">Salva e ricalcola</button>`;
+    <div class="row" style="margin-top:6px"><button class="btn sec mini" id="gReset">${u.gas.mesi ? "Torna alla stima dal consumo annuo" : "Modifica un mese e premi Salva"}</button></div>
+    <button class="btn full" id="pSalva2" style="margin-top:12px">Salva e ricalcola</button>
+  </details>
+  ${sezioneAvvisi()}
+  <button class="btn sec full" id="vaiInfo" style="margin-top:12px">ℹ Info, dati di mercato e aggiornamenti</button>`;
+
 
   $$("[data-csv]").forEach((b) => (b.onclick = () => { $("#fileCsv").dataset.forn = b.dataset.csv; $("#fileCsv").click(); }));
   let comune = u.comune;
@@ -1504,7 +1710,7 @@ function vistaProfilo() {
       versione: 3, comune, residente: $("#pRes").checked, situazione: $("#pSit").value, ingresso: $("#pIng").value,
       bollettaWeb: $("#pWeb").checked, domiciliazione: $("#pDom").checked,
       luce: { attiva: $("#lAtt").checked, annuo: v("#lKwh", 1), potenzaKw: Number($("#lKw").value), canoneRai: $("#lRai").checked,
-        stg: true, stgQuota: (() => { const x = pnum($("#lStgQ").value); return x == null || Number.isNaN(x) ? null : x; })(),
+        stg: true, stgQuota: S.utenza.luce.stgQuota ?? null,
         ripartizione: { F1: rip.F1 / sr, F2: rip.F2 / sr, F3: rip.F3 / sr }, mesi: mesi("pl", !!u.luce.mesi) },
       gas: { attiva: $("#gAtt").checked, annuo: v("#gSmc", 0), uso: $("#gUso").value, zona: $("#gZona").value, mesi: mesi("pg", !!u.gas.mesi) },
     };
@@ -1513,8 +1719,11 @@ function vistaProfilo() {
     if (n.luce.mesi) n.luce.annuo = Object.values(n.luce.mesi).reduce((a, b) => a + b, 0);
     if (n.gas.mesi) n.gas.annuo = Object.values(n.gas.mesi).reduce((a, b) => a + b, 0);
     for (const k of ["luce", "gas"]) n[k].fonte = Math.abs((n[k].annuo || 0) - (S.utenza[k].annuo || 0)) < 0.5 ? S.utenza[k].fonte : "Inserito a mano nel profilo.";
-    S.utenza = n; salva(); cache.clear(); toast("Profilo salvato"); vai("offerte");
+    S.utenza = n; salva(); cache.clear(); toast("Salvato"); vai("offerte");
   };
+  $("#pSalva2").onclick = () => $("#pSalva").onclick();
+  $("#vaiInfo").onclick = () => vai("dati");
+  eventiAvvisi();
 }
 
 $("#fileCsv").addEventListener("change", async (e) => {
@@ -1560,7 +1769,7 @@ function vistaDati() {
   const psv = Object.entries(ind.psv.mesi).sort().slice(-6);
   const met = ind.metodo_simulazione;
   const nE = c ? c.offerte.filter((o) => o.forn === "LUCE").length : 0, nG = c ? c.offerte.length - nE : 0;
-  $("#vista").innerHTML = `
+  $("#vista").innerHTML = `<button class="btn ghost" id="infoIndietro">‹ Impostazioni</button>
   <div class="card"><b>Offerte del Portale Offerte ARERA</b>
     <table class="kv small"><tr><td>Offerte luce</td><td>${nE} (file del ${dataIt(c?.dataOfferte?.E)})</td></tr>
       <tr><td>Offerte gas</td><td>${nG} (file del ${dataIt(c?.dataOfferte?.G)})</td></tr>
@@ -1577,7 +1786,6 @@ function vistaDati() {
     ${LS.get("errAgg", null) ? `<div class="avviso">Ultimo aggiornamento non riuscito (${new Date(LS.get("errAgg").data).toLocaleString("it-IT")}): ${h(LS.get("errAgg").msg)}</div>` : ""}
     ${apkNuovo ? `<div class="avviso">Questa volta serve installare il programma completo. <a class="btn mini" href="${h(apkNuovo)}">Scarica l'APK</a></div>` : ""}
     <button class="btn sec full" id="dVer" style="margin-top:8px">Controlla aggiornamenti</button></div>
-  ${sezioneAvvisi()}
   <h2>PUN ultimi mesi <span class="mut small">€/kWh</span></h2><div class="card"><table><tr><th>Mese</th><th class="r">F0</th><th class="r">F1</th><th class="r">F2</th><th class="r">F3</th></tr>
     ${pun.map(([k, v]) => `<tr><td>${k}</td>${["F0", "F1", "F2", "F3"].map((f) => `<td class="r num">${nf(v[f], 4)}</td>`).join("")}</tr>`).join("")}</table></div>
   <h2>PSV ultimi mesi <span class="mut small">€/Smc</span></h2><div class="card"><table>
@@ -1598,7 +1806,7 @@ function vistaDati() {
     <li><b>Scenari</b> delle offerte variabili: basso ×${met.scenari.basso}, alto ×${met.scenari.alto} sui soli valori simulati.</li></ul></div>`;
   $("#dAgg") && ($("#dAgg").onclick = () => { if (!nativo()) { toast("Il download funziona nell'app Android"); return; } aggiorna(true); vistaDati(); });
   $("#dVer") && ($("#dVer").onclick = () => aggiornaApp(true));
-  eventiAvvisi();
+  $("#infoIndietro").onclick = () => vai("profilo");
   $$("#dAuto button").forEach((b) => (b.onclick = () => { S.auto = b.dataset.v; salva(); vistaDati(); }));
 }
 
@@ -1677,7 +1885,7 @@ function cardNet(r, best, extra = "") {
     ${pills.length ? `<div class="pills">${pills.slice(0, 5).join("")}</div>` : ""}${extra}</article>`;
 }
 
-const segNet = () => `<div class="seg big" id="nSez" style="margin-bottom:8px"><button data-v="internet" class="${S.netSez !== "streaming" ? "on" : ""}">🌐 Internet casa</button><button data-v="streaming" class="${S.netSez === "streaming" ? "on" : ""}">🎬 Streaming e pay TV</button></div>`;
+const segNet = () => `<div class="seg big" id="nSez" style="margin-bottom:8px"><button data-v="insieme" class="${!S.netSez || S.netSez === "insieme" ? "on" : ""}">⭐ Insieme</button><button data-v="internet" class="${S.netSez === "internet" ? "on" : ""}">🌐 Internet</button><button data-v="streaming" class="${S.netSez === "streaming" ? "on" : ""}">🎬 TV</button></div>`;
 const legaSegNet = () => $$("#nSez button").forEach((b) => (b.onclick = () => { S.netSez = b.dataset.v; window.scrollTo(0, 0); VISTE.internet(); }));
 
 // ------------------------------------------------------------------ STREAMING
@@ -1744,7 +1952,62 @@ function vistaStreaming() {
   $$("[data-net-om]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); S.netSez = "internet"; vistaDettaglioInternet(a.dataset.netOm); }));
 }
 
+/** Internet + TV: la combinazione più economica per i servizi che vuoi vedere. */
+function vistaInsieme() {
+  const v = $("#vista"), C = catalogoStreaming;
+  const { lista, mia, N } = classificaNet();
+  const hoTim = S.st.hoTim ?? false;
+  const pref = { pubblicita: S.st.pubblicita, impegno: S.st.impegno, hoTim };
+  const combo = combinazioneFibraTv(C, lista.filter((r) => Number.isFinite(r.totale)), S.st.voluti, pref, N, oggiIso());
+  const visibili = C.servizi.filter((x) => !x.nascosto);
+  const nomeS = (id) => C.servizi.find((x) => x.id === id)?.nome || id;
+  const separati = combo.length ? (() => { const bestNet = [...combo].sort((a, b) => a.net.totale - b.net.totale)[0]; return bestNet; })() : null;
+  const descrTv = (t) => [...t.pacchetti.map((x) => `${x.k.nome}`), ...t.singoli.map((x) => `${x.servizio.nome}`)].join(" + ") || "nessun servizio TV";
+  const carta = (c, et) => `<article class="carta" data-net="${h(c.net.offerta.id)}" role="button">${et ? `<div class="etic">${et}</div>` : ""}
+      <div class="row sp testa"><div class="min0"><div class="vend">${h(c.net.offerta.operatore)}</div><div class="nome">${h(c.net.offerta.nome)}</div>
+        <div class="small mut">${tecnoTxt(c.net.offerta)} · ${vel(c.net.offerta.down)}</div></div>
+        <div class="price"><div class="tot">${eur(c.medio, 2)}<small>/mese</small></div><div class="sub">tutto, in media su ${N} mesi</div></div></div>
+      <div class="quattro" style="grid-template-columns:1fr 1fr 1fr">
+        <div><b>${eur(c.net.totale / N, 2)}</b><span>internet/mese</span></div>
+        <div><b>${eur(c.totaleTv / N, 2)}</b><span>TV/mese</span></div>
+        <div><b>${eur(c.totale, 0)}</b><span>in ${N} mesi</span></div></div>
+      ${Object.keys(S.st.voluti).length ? `<div class="small" style="margin-top:8px">📺 ${h(descrTv(c.tv))}</div>` : ""}
+      ${c.omaggi.length ? `<div class="pills">${c.omaggi.map((o) => `<span class="pill save">🎁 ${h(nomeS(o.servizio))} gratis ${o.mesi} mesi (−${eur(o.valore, 0)})</span>`).join("")}</div>` : ""}
+      ${c.tv.pacchetti.some((x) => x.k.richiede === "tim") ? `<div class="pills"><span class="pill save">Pacchetto TV riservato ai clienti ${h(c.net.offerta.operatore)}</span></div>` : ""}
+    </article>`;
+  let html = segNet() + `<section class="sez"><h3>Cosa vuoi vedere in TV?</h3>
+    <div class="chips-f" style="flex-wrap:wrap">${visibili.map((sv) => `<button data-sv="${sv.id}" class="${S.st.voluti[sv.id] ? "on" : ""}">${h(sv.nome)}</button>`).join("")}</div>
+    <div class="row" style="margin-top:8px"><div class="seg" id="nOr">${[12, 24, 36].map((n) => `<button data-v="${n}" class="${N === n ? "on" : ""}">${n} mesi</button>`).join("")}</div></div>
+    <div class="small mut" style="margin-top:6px">Tecnologia: ${h(S.net.tecnologia)} · pubblicità ${S.st.pubblicita ? "ok" : "no"} · impegno 12 mesi ${S.st.impegno ? "ok" : "no"} — si cambiano nelle schede Internet e TV.</div></section>`;
+  if (!combo.length) html += `<div class="empty">Nessuna offerta internet per la tua tecnologia.</div>`;
+  else {
+    const best = combo[0];
+    if (mia) {
+      const tvMia = combinazioneMigliore(C, S.st.voluti, { ...pref, hoTim: hoTim || (mia.offerta.operatore || "").toUpperCase() === "TIM" }, oggiIso()).migliore;
+      const totMia = mia.totale + (tvMia?.totale || 0) * N / 12, d = totMia - best.totale;
+      html += `<section class="verdetto ${d > 30 ? "si" : "no"}"><div class="v-tit">${d > 30 ? `Puoi risparmiare <b>${eur(d / N * 12, 0)}</b> all'anno` : "Non ti conviene cambiare"}</div>
+        <div class="v-sub">Oggi: internet ${eur(mia.totale / N, 2)}/mese + TV ${eur((tvMia?.totale || 0) / 12, 2)}/mese = <b>${eur(totMia / N, 2)} al mese</b>. La combinazione migliore: ${eur(best.medio, 2)} al mese.</div></section>`;
+    }
+    html += carta(best, "🏆 La combinazione più economica");
+    if (separati && separati !== best) html += carta(separati, "🌐 Con l'internet più economico");
+    const altri = combo.filter((c) => c !== best && c !== separati).slice(0, 3);
+    if (altri.length) html += `<h2 style="margin-top:16px">Altre combinazioni</h2>` + altri.map((c) => carta(c)).join("");
+    html += `<p class="small mut">Il costo della TV tiene conto dei pacchetti dell'operatore (es. TIMVISION per i clienti TIM) e dei servizi regalati con la fibra. Tocca una combinazione per i costi mese per mese della fibra.</p>`;
+  }
+  v.innerHTML = html;
+  legaSegNet();
+  $$("[data-sv]").forEach((b) => (b.onclick = () => {
+    const id = b.dataset.sv, sv = C.servizi.find((x) => x.id === id);
+    if (S.st.voluti[id]) delete S.st.voluti[id];
+    else S.st.voluti[id] = ["dazn", "now"].includes(id) ? sv.piani[0].id : sv.piani.some((p) => p.id === "ads") ? "ads" : sv.piani[0].id;
+    salvaSt(); vistaInsieme();
+  }));
+  $$("#nOr button").forEach((b) => (b.onclick = () => { S.net.orizzonte = Number(b.dataset.v); salvaNet(); vistaInsieme(); }));
+  $$("[data-net]").forEach((b) => (b.onclick = () => vistaDettaglioInternet(b.dataset.net)));
+}
+
 function vistaInternet() {
+  if (!S.netSez || S.netSez === "insieme") return vistaInsieme();
   if (S.netSez === "streaming") return vistaStreaming();
   const v = $("#vista");
   const { lista, mia, N } = classificaNet();

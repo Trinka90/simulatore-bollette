@@ -46,6 +46,7 @@ export function condizioniParticolari(o, u = {}) {
   if (o.pag?.length && o.pag.every((x) => x === "01" || x === "02")) add("attenzione", "Solo domiciliazione", "Si paga solo con addebito sul conto (bancario o postale).");
   if (o.serv?.length) add("info", "Servizi inclusi", `Comprende anche: ${o.serv.join(", ")}.`);
   if (/nuovi clienti|solo per chi non è (?:già )?cliente/i.test(o.descr || "")) add("info", "Solo nuovi clienti", "Riservata a chi non è già cliente del venditore.");
+  if (riservataGruppo(o)) add("attenzione", "Riservata a un gruppo", "Dal nome o dalla descrizione è riservata a soci, dipendenti o iscritti di una convenzione: controlla di averne diritto.");
   // contratto
   for (const c of o.cond || []) {
     if (c.t === "05") add("attenzione", "Penale di recesso", vero(c) ? c.d : "Sono previsti oneri se lasci l'offerta prima della scadenza: dettagli nelle condizioni del venditore.");
@@ -118,3 +119,9 @@ export function richiedeInternet(o) {
 }
 const SITI_INTERNET = ["eniplenitude.com", "enel.it", "irenlucegas.it", "edisonenergia.it"];
 export const sitoInternet = (o) => SITI_INTERNET.includes(o.sito);
+
+/** Offerte per convenzioni, soci, dipendenti o iscritti: non le propongo come «migliore» (restano nella lista completa). */
+export function riservataGruppo(o) {
+  const t = `${o.nome || ""} ${o.descr || ""}`;
+  return /\bconvenzion|\bdipendent[ie]\b|\bsoci\b|\bassociat[ie]\b|\biscritt[ie]\b|\bcral\b|\bcorporate\b|\bwelfare\b|riservat[ao] (?:ai|agli|alle|a) (?:soci|dipendenti|iscritti|clienti di|associati|membri)/i.test(t);
+}

@@ -43,3 +43,17 @@ test("senza pubblicità i pacchetti con piani 'con pubblicità' non valgono", ()
   assert.equal(r.migliore.pacchetti.length, 0);
   vicino(r.migliore.totale, 13.99 * 12);
 });
+
+test("fibra + TV: omaggi e pacchetti dell'operatore cambiano la classifica", async () => {
+  const { combinazioneFibraTv } = await import("../src/streaming.js");
+  const C = {
+    servizi: [{ id: "prime", nome: "Prime", piani: [{ id: "ads", nome: "Base", mensile: 4.99, annuo: null, vincolo12: null, pubblicita: true }] }],
+    pacchetti: [], omaggi: [{ operatore: "W", internetId: "w-fibra", servizio: "prime", mesi: 12 }],
+  };
+  const lista = [{ offerta: { id: "a-fibra", operatore: "A" }, totale: 600 }, { offerta: { id: "w-fibra", operatore: "W" }, totale: 640 }];
+  const r = combinazioneFibraTv(C, lista, { prime: "ads" }, { pubblicita: true, impegno: true }, 24);
+  // A: 600 + 24×4,99 = 719,76; W: 640 + 24×4,99 − 12×4,99 = 699,88 → vince W grazie a Prime gratis
+  assert.equal(r[0].net.offerta.id, "w-fibra");
+  assert.ok(Math.abs(r[0].totale - 699.88) < 0.01);
+  assert.ok(Math.abs(r[1].totale - 719.76) < 0.01);
+});
