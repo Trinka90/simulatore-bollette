@@ -40,6 +40,25 @@ function fascia(t, f) {
  */
 const VENDITORI = /\b(Enel Energia|Servizio Elettrico Nazionale|Hera Comm|A2A Energia|Edison Energia|Eni Plenitude|Plenitude|Iren Mercato|Acea Energia|Sorgenia|E\.ON Energia|Engie|Illumia|Poste Energia|PostePay|Octopus Energy|NeN|Wekiwi|Iberdrola|Dolomiti Energia|Estra Energie|Axpo|Pulsee|Alperia|Duferco|Optima Italia|Enegan|Agsm Aim|Tate|Sinergas|Bluenergy|Argos|Iren)\b/i;
 
+const RE_CODICE = /(\d{6}[EGD]S[A-Z0-9_]{24})/i;
+/**
+ * Codice offerta ARERA (32 caratteri). Nei PDF spesso è spezzato da spazi o a capo ("000123 ESVML01XX…"),
+ * quindi dopo l'etichetta «codice offerta» lo cerco anche togliendo gli spazi.
+ */
+export function codiceOfferta(t) {
+  const diretto = trova(t, /\b(\d{6}[EGD]S[A-Z0-9_]{24})\b/i, (m) => m[1].toUpperCase());
+  if (diretto) return diretto;
+  const etich = /cod(?:ice|\.)?\s*(?:dell'\s*)?offert[ae]|codice\s+(?:prodotto|commerciale)|cod\.\s*off\./gi;
+  let m;
+  while ((m = etich.exec(t))) {
+    const dopo = t.slice(m.index + m[0].length, m.index + m[0].length + 90);
+    const compatto = dopo.replace(/[\s\-–]+/g, "");
+    const c = RE_CODICE.exec(compatto.replace(/^[:.\s]*(?:arera)?[:.]*/i, ""));
+    if (c && c.index < 12) return { valore: c[1].toUpperCase(), frase: "…" + (m[0] + dopo).replace(/\s+/g, " ").trim().slice(0, 80) + "…" };
+  }
+  return null;
+}
+
 export function analizzaBolletta(testo, comuni = []) {
   const t = normalizza(testo);
   const c = {}, avvisi = [];
@@ -51,7 +70,7 @@ export function analizzaBolletta(testo, comuni = []) {
   if (!tipo) return { tipo: null, campi: c, avvisi: ["Non trovo kWh né Smc: il PDF potrebbe essere una scansione o non essere una bolletta."] };
   const U = tipo === "LUCE" ? "kWh" : "S?mc";
   set("pod", tipo === "LUCE" ? pod : pdr);
-  set("codiceOfferta", trova(t, /\b(\d{6}[EGD]S[A-Z0-9_]{24})\b/i, (m) => m[1].toUpperCase()));
+  set("codiceOfferta", codiceOfferta(t));
   set("nomeOfferta", trova(t, /(?:nome\s+(?:dell'\s*)?offerta|denominazione\s+(?:dell'\s*)?offerta|offerta(?:\s+commerciale)?)\s*:\s*([A-Za-z0-9][^\n:;]{2,60}?)(?=\s{2,}|\s(?:codice|cod\.|valid|data|prezzo|tipo)|[;\n]|$)/i, (m) => m[1].trim()));
   set("consumoAnnuo", trova(t, new RegExp(String.raw`consumo\s+annuo[^0-9]{0,120}?${N}\s*${U}`, "i")));
   set("consumoPeriodo", trova(t, new RegExp(String.raw`(?:consum[oi]\s+(?:fatturat[oi]|effettiv[oi]|rilevat[oi]|stimat[oi]|del\s+periodo|totale|nel\s+periodo)|totale\s+consumi?)[^0-9]{0,60}?${N}\s*${U}(?!\s*\/)`, "i")));

@@ -1,7 +1,7 @@
 import * as pdfjs from "pdfjs-dist";
 import { analizza, bozzaOfferta, testoPdf } from "./cte.js";
 import { contesto, simulaOfferta, totaleMesi, riepilogoOfferta, bollettaPersonalizzata, consumiMensili, daCte, eVariabile, offertaSTG, scontiEPenali, statoPerdite } from "./bolletta.js";
-import { aggiornaCatalogo, filtra, classifica, classificaDual, scadenza, SITUAZIONI } from "./catalogo.js";
+import { aggiornaCatalogo, cercaNelPassato, filtra, classifica, classificaDual, scadenza, SITUAZIONI } from "./catalogo.js";
 import { scaricaTesto, salvaCatalogo, caricaCatalogo, catalogoIniziale, nativo } from "./archivio.js";
 import { isoGiorno, urlCompleto } from "./opendata.js";
 import { pdfConfronto, pdfBollette } from "./esporta.js";
@@ -12,6 +12,7 @@ import { condizioniParticolari, richiedeInternet, riservataGruppo } from "./cond
 import { costoInternet, costoUscita, classificaInternet, offertaMia, migliore as miglioreNet, incerta, descriviFasi, analizzaSintesi, TECNO } from "./internet.js";
 import catalogoInternet from "../data/internet.json";
 import { categoria, nomeFornitore, ETICHETTE, recensioni } from "./fornitori.js";
+import { App } from "@capacitor/app";
 import { confermaAvvio, controllaAggiornamento, VERSIONE_WEB } from "./aggiorna-app.js";
 import { analizzaBolletta, consumiDaBollette } from "./bolletta-pdf.js";
 import { offertaDaDettaglio } from "./bolletta-dettaglio.js";
@@ -103,16 +104,59 @@ const nv = (v, d = 6) => (v == null || Number.isNaN(v) ? "" : nf(v, d));
 const badge = (t, cls = t.toLowerCase()) => `<span class="b ${cls}">${t}</span>`;
 const uid = () => Math.random().toString(36).slice(2, 10);
 function toast(msg, ms = 2600) {
-  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  const t = $("#toast"); t.textContent = msg; t.dataset.esci = ""; t.classList.add("on");
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("on"), ms);
 }
 const attendi = () => new Promise((r) => setTimeout(r, 30));
 
 // ------------------------------------------------------------------ navigazione
 const TITOLI = { internet: "Internet e TV", offerte: "Risparmio luce e gas", cte: "I miei documenti", profilo: "Impostazioni", dati: "Info e aggiornamenti" };
+// Pila delle schermate: ogni schermata secondaria (dettaglio, CTE, bollette lette…) ricorda da dove si è arrivati,
+// così «‹ Indietro» e il tasto indietro di Android tornano sempre alla schermata precedente, con lo scroll di prima.
+const pila = [];
+let corrente = null, tornando = false;
+function radice() { return { radice: true, tab: S.tab, render: () => VISTE[S.tab]() }; }
+function schermo(fn) {
+  const avvolta = function (...args) {
+    const chi = { fn: avvolta, args, render: () => fn(...args) };
+    if (!tornando && corrente && !(corrente.fn === avvolta && String(corrente.args?.[0]) === String(args[0]))) {
+      corrente.scroll = window.scrollY;
+      if (corrente.radice) corrente.forn = S.forn;
+      pila.push(corrente);
+      if (pila.length > 30) pila.shift();
+    }
+    corrente = chi;
+    return fn(...args);
+  };
+  return avvolta;
+}
+/** Torna alla schermata precedente. false = sei già all'inizio (il tasto indietro chiude l'app). */
+function indietro() {
+  if (pila.length) {
+    const e = pila.pop();
+    tornando = true;
+    try {
+      corrente = e;
+      if (e.radice) { S.tab = e.tab; S.lista = false; if (e.forn) S.forn = e.forn; segnaTab(e.tab); }
+      const r = e.render();
+      Promise.resolve(r).then(() => requestAnimationFrame(() => window.scrollTo(0, e.scroll || 0)));
+    } finally { tornando = false; }
+    return true;
+  }
+  if (S.tab === "offerte" && S.lista) { S.lista = false; vistaOfferte(); window.scrollTo(0, 0); return true; }
+  if (S.tab === "dati") { vai("profilo"); return true; }
+  if (S.tab !== "offerte") { vai("offerte"); return true; }
+  return false;
+}
+function segnaTab(tab) {
+  $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === (tab === "dati" ? "profilo" : tab)));
+  $("#titolo").textContent = TITOLI[tab] || "";
+}
 function vai(tab) {
   if (tab !== S.tab) S.lista = false;
+  pila.length = 0;
   S.tab = tab;
+  corrente = radice();
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === (tab === "dati" ? "profilo" : tab)));
   $("#titolo").textContent = TITOLI[tab] || "";
   VISTE[tab]();
@@ -963,16 +1007,38 @@ function offertaAttuale(forn) {
   else if (a.tipo === "cte") { const c = S.cte.find((x) => x.id === a.id); o = c && cteCompleta(c) ? daCte(c) : null; }
   return o ? { ...o, id: "ATTUALE-" + forn, mia: true, attuale: true } : null;
 }
+const normNome = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 function cercaOffertaDaBolletta(b) {
   const tutte = S.catalogo?.offerte || [];
-  if (b.codice) { const o = tutte.find((x) => x.id.toUpperCase() === b.codice); if (o) return { tipo: "catalogo", offerta: o, come: "codice offerta" }; }
+  const cod = b.codice?.replace(/\s+/g, "").toUpperCase();
+  if (cod) { const o = tutte.find((x) => x.id.toUpperCase() === cod); if (o) return { tipo: "catalogo", offerta: o, come: "codice offerta" }; }
   if (b.forn === "LUCE" && b.stg) return { tipo: "stg", come: "bolletta del Servizio a Tutele Graduali" };
   if (b.nomeOfferta) {
-    const q = b.nomeOfferta.toLowerCase();
-    const o = tutte.find((x) => x.forn === b.forn && x.nome.toLowerCase() === q);
-    if (o) return { tipo: "catalogo", offerta: o, come: "nome dell'offerta" };
+    const q = normNome(b.nomeOfferta);
+    const stesse = tutte.filter((x) => x.forn === b.forn && (!cod || x.id.slice(0, 6) === cod.slice(0, 6)));
+    const o = stesse.find((x) => normNome(x.nome) === q)
+      || (q.length >= 8 ? stesse.find((x) => { const n = normNome(x.nome); return n.length >= 8 && (n.includes(q) || q.includes(n)); }) : null);
+    if (o) return { tipo: "catalogo", offerta: o, come: normNome(o.nome) === q ? "nome dell'offerta" : "nome simile: controlla che sia proprio la tua" };
   }
   return null;
+}
+/** Se il codice non è nel catalogo di oggi, lo cerco nei cataloghi dei mesi passati (un'offerta firmata tempo fa di solito non è più in vendita). */
+async function cercaBolletteNelPassato() {
+  const daCercare = esitiBollette.filter((es) => !es.illeggibile && es.b.codice && !es.cercato && (!es.offerta || es.offerta.tipo === "bolletta"));
+  if (!daCercare.length || !nativo()) return;
+  for (const es of daCercare) {
+    es.cercato = true; es.cercando = true;
+    const el = () => document.querySelector(`[data-cerca="${es.b.id}"]`);
+    try {
+      const r = await cercaNelPassato(scaricaTesto, es.b.codice, es.b.dal, (m) => { if (el()) el().textContent = m; });
+      if (r) {
+        arricchisci({ offerte: [r.offerta] });
+        es.offerta = { tipo: "catalogo", offerta: r.offerta, come: `codice offerta, nel catalogo ARERA del ${dataIt(r.data)} (oggi non è più in vendita)`, passato: true };
+      }
+    } catch (e) { console.error(e); }
+    es.cercando = false;
+    if (corrente?.fn === vistaBolletteLette) { const y = window.scrollY; vistaBolletteLette(); window.scrollTo(0, y); }
+  }
 }
 
 let esitiBollette = [];
@@ -1045,9 +1111,12 @@ function vistaBolletteLette() {
       ${es.avvisi.length ? `<div class="warn small"><ul>${es.avvisi.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}
       <div class="sub-h">La tua offerta attuale</div>
       ${es.det ? boxCosaPaga(es) : ""}
+      ${es.cercando || (!es.cercato && b.codice && nativo() && (!es.offerta || es.offerta.tipo === "bolletta")) ? `<div class="avviso small"><span class="spin sm"></span> Il codice ${h(b.codice)} non è tra le offerte in vendita oggi: <span data-cerca="${b.id}">lo cerco nei cataloghi dei mesi passati…</span></div>` : ""}
       ${es.offerta?.tipo === "bolletta" ? `<p class="small">Non trovo l'offerta nel catalogo ARERA${b.codice ? ` (codice ${h(b.codice)})` : " (in queste pagine non c'è il codice offerta)"}, ma l'ho <b>ricostruita dai prezzi della bolletta</b>: la metto in classifica come «la tua offerta». Se hai la CTE caricala per avere anche scadenze e condizioni.</p>`
         : es.offerta ? `<p class="small">✓ Trovata (${h(es.offerta.come)}): <b>${h(es.offerta.tipo === "stg" ? "Servizio a Tutele Graduali" : `${es.offerta.offerta.venditore} — ${es.offerta.offerta.nome}`)}</b>. La metto in classifica come «la tua offerta».</p>`
-        : `<p class="small">Non la trovo nel catalogo di oggi${b.codice ? ` (codice ${h(b.codice)})` : ""}: probabilmente non è più in vendita. Per confrontarla carica la sua CTE o inserisci prezzo e quota fissa.</p>
+        : `<p class="small">${b.codice ? `Non trovo l'offerta (codice ${h(b.codice)}) né tra quelle in vendita oggi né nei cataloghi degli ultimi due anni.` : `In questa bolletta non trovo il <b>codice offerta</b> (32 caratteri, di solito nella prima o seconda pagina vicino al nome dell'offerta)${b.nomeOfferta ? ` e il nome «${h(b.nomeOfferta)}» non corrisponde a nessuna offerta in vendita` : ""}.`}
+          ${es.det ? "Non sono riuscito neanche a ricostruire i prezzi dal dettaglio importi." : "In queste pagine non c'è il dettaglio importi da cui ricostruire i prezzi."}
+          Per confrontarla carica la CTE (o il contratto) oppure scrivi prezzo e quota fissa: bastano 2 numeri.</p>
           <button class="btn sec mini" data-cte-att="${i}">Inserisci i prezzi della tua offerta</button>`}
     </section>`;
   }
@@ -1069,6 +1138,7 @@ function vistaBolletteLette() {
   html += `<button class="btn full" id="bFine">Salva e confronta</button>`;
   $("#vista").innerHTML = html;
   window.scrollTo(0, 0);
+  setTimeout(cercaBolletteNelPassato, 50);
   const altro = () => !!$("#bAltro")?.checked;
   $("#bAltro") && ($("#bAltro").onchange = () => {
     const on = altro();
@@ -1360,6 +1430,25 @@ function vistaCte() {
   }));
 }
 
+/** Dove si piazza una CTE caricata: {r, pos, tot, migliore} o null. */
+function posizioneCte(o) {
+  if (!S.catalogo || !cteCompleta(o) || o.incluso === false) return null;
+  const R = calcolaClassifica(o.fornitura);
+  const pos = R.lista.findIndex((r) => r.offerta.id === o.id);
+  if (pos < 0) return null;
+  const migliore = R.lista.find((r) => !r.offerta.mia) || R.lista[0];
+  return { r: R.lista[pos], pos, tot: R.lista.length, migliore };
+}
+function boxPosizione(o) {
+  const p = posizioneCte(o);
+  if (!p) return "";
+  const diff = p.r.centrale - p.migliore.centrale;
+  return `<div class="card" style="margin-top:8px"><div class="small mut">Con i tuoi consumi, in 12 mesi</div>
+    <div class="big-tot" style="font-size:24px">${eur(p.r.centrale, 0)}</div>
+    <div class="small">${p.pos + 1}ª su ${p.tot} offerte ${diff > 1 ? `· la più conveniente (<a href="#" data-det="${h(p.migliore.offerta.id)}">${h(p.migliore.offerta.venditore)} — ${h(nomeBello(p.migliore.offerta.nome))}</a>) costa <b>${eur(diff, 0)} in meno</b>` : badge("PIÙ CONVENIENTE", "best")}</div>
+    <button class="btn sec mini" data-vedi="${o.id}" style="margin-top:6px">Vedi le 12 bollette ›</button></div>`;
+}
+
 function nuovaCte(fornitura) {
   return fornitura === "LUCE"
     ? { id: uid(), incluso: true, fornitura, fornitore: "", nome: "", fonte: "", tipoPrezzo: "fisso", prezzi: { F0: null },
@@ -1423,7 +1512,7 @@ async function importaCte(files) {
   vistaImport();
 }
 
-function vistaAnalisiCte(id, indietro = () => vai("cte")) {
+function vistaAnalisiCte(id) {
   const o = S.cte.find((x) => x.id === id), a = o?.analisi;
   if (!a || !a.statistiche?.importi && a.statistiche?.importi !== 0) { toast("Ricarica il PDF della CTE per l'analisi completa"); return; }
   $("#titolo").textContent = "Cosa dice la CTE";
@@ -1434,9 +1523,13 @@ function vistaAnalisiCte(id, indietro = () => vai("cte")) {
   const obb = serviziObbligatori(a);
   const riga = (k, v) => (v ? `<tr><td>${k}</td><td>${v}</td></tr>` : "");
   const att = a.attivazione;
+  const prezzoBreve = cteCompleta(o) ? h(descrCte(o)) : `<span class="bad">prezzo o quota fissa mancanti: tocca «Modifica» per completarla</span>`;
   let html = `<button class="btn ghost" id="indietro">‹ Indietro</button>
     <section class="hero"><div class="vend">${h(a.venditore || o.fornitore || "Venditore non riconosciuto")}</div><h2>${h(a.nome || o.nome)}</h2>
       <p class="small">${h(a.riassunto)}</p>
+      <p class="small"><b>Prezzo:</b> ${prezzoBreve}</p>
+      ${boxPosizione(o)}
+      <button class="btn ghost mini" data-mod="${o.id}">Modifica i prezzi</button>
       <div class="conf"><span>Importi trovati nel documento</span><b>${a.statistiche.importi}: ${a.statistiche.classificati} spiegati${a.statistiche.daLeggere ? `, <span class="bad">${a.statistiche.daLeggere} da leggere</span>` : ""}</b></div></section>
     <section class="sez"><h3>Che tipo di offerta è</h3><table class="kv small">
       ${riga("Fornitura", a.forn === "GAS" ? "Gas" : a.forn === "LUCE" ? "Luce" : "non riconosciuta")}
@@ -1457,15 +1550,17 @@ function vistaAnalisiCte(id, indietro = () => vai("cte")) {
   if (a.avvisi.length) html += `<section class="sez"><h3>Da sapere prima di firmare</h3><ul class="breve">${a.avvisi.map((x) => `<li class="${x.livello}"><span class="ic">${ico[x.livello]}</span><div><b>${h(x.titolo)}</b><div class="small">${h(x.frase)}</div></div></li>`).join("")}</ul></section>`;
   if (a.assenze?.length) html += `<section class="sez"><h3>Il documento dichiara</h3><ul class="breve">${a.assenze.map((x) => `<li class="piu"><span class="ic">✓</span><div><b>${h(x)}</b></div></li>`).join("")}</ul></section>`;
   if (a.daLeggere.length) html += `<section class="sez"><h3 class="bad">Importi che non so spiegare: leggili</h3><ul class="small">${a.daLeggere.map((v) => `<li>${val(v)}<div class="frase">${h(v.frase)}</div></li>`).join("")}</ul></section>`;
-  html += `<h2>Tutti gli importi, voce per voce</h2>`;
+  html += `<details class="sez"><summary><b>Tutti gli importi del documento, voce per voce</b> <span class="small mut">(per chi vuole controllare)</span></summary>`;
   for (const [k, sz] of Object.entries(a.sezioni)) {
     if (!sz.voci.length) continue;
     html += `<section class="sez"><h3>${h(sz.titolo)}</h3><ul class="small" style="padding-left:16px">${sz.voci.map((v) => `<li style="margin-bottom:6px">${k === "stime" ? "" : val(v)}${k === "deposito" && /^€$/.test(v.u) && /kW/.test(v.frase) && kw ? ` = ${eur(v.v * kw)} con ${nf(kw)} kW` : ""}${k === "servizi" ? (v.opzionale ? " " + badge("FACOLTATIVO", "sc") : "") : ""}<div class="frase">${h(v.frase)}</div></li>`).join("")}</ul></section>`;
   }
-  html += `<p class="small mut">Ho letto ${a.statistiche.frasi} frasi. ${a.statistiche.ignorati} numeri non sono costi (mix energetico, percentuali, riferimenti di legge) e non li mostro. Se il PDF è una scansione (immagine) il testo non è leggibile.</p>`;
+  html += `</details><p class="small mut">Ho letto ${a.statistiche.frasi} frasi. ${a.statistiche.ignorati} numeri non sono costi (mix energetico, percentuali, riferimenti di legge) e non li mostro. Se il PDF è una scansione (immagine) il testo non è leggibile.</p>`;
   $("#vista").innerHTML = html;
   window.scrollTo(0, 0);
-  $("#indietro").onclick = indietro;
+  $$("[data-vedi]").forEach((b) => (b.onclick = () => vistaDettaglio(b.dataset.vedi)));
+  $$("[data-mod]").forEach((b) => (b.onclick = () => editor(structuredClone(S.cte.find((x) => x.id === b.dataset.mod)))));
+  $$("a[data-det]").forEach((x) => (x.onclick = (e) => { e.preventDefault(); vistaDettaglio(x.dataset.det); }));
 }
 
 function vistaImport() {
@@ -1488,16 +1583,18 @@ function vistaImport() {
         ${att ? `<div class="small ok">✓ È la tua offerta attuale: la confronto con tutte le altre.</div>` : `<button class="btn mini" data-att="${o.id}" style="margin-top:6px">È la mia fornitura attuale</button>`}`;
     }
     if (o.analisi) html += `<div class="small" style="margin-top:6px">${h(o.analisi.riassunto)}</div><button class="btn sec mini" data-ana="${o.id}" style="margin-top:6px">Leggi cosa contiene, voce per voce ›</button>`;
-    if (!manca.length) html += `<div class="small mut">${h(descrCte(o))}</div>`;
+    if (!manca.length) html += `<div class="small mut">${h(descrCte(o))}</div>` + boxPosizione(o);
     else {
       html += `<div class="small" style="margin-top:6px">Nella CTE non ho trovato ${manca.length === 1 ? "questo dato" : "questi dati"}:</div>`;
       html += manca.map((m) => `<label>${h(m.domanda)}</label><input inputmode="decimal" data-manca="${o.id}|${m.campo}"><div class="frase">${h(m.aiuto)}</div>`).join("");
     }
     html += `</div>`;
   }
-  html += `<button class="btn full" id="impFine">Vai al confronto</button>`;
+  html += `<button class="btn full" id="impFine">Confronta con tutte le offerte</button>`;
   $("#vista").innerHTML = html;
-  $$("[data-ana]").forEach((b) => (b.onclick = () => vistaAnalisiCte(b.dataset.ana, vistaImport)));
+  $$("[data-ana]").forEach((b) => (b.onclick = () => vistaAnalisiCte(b.dataset.ana)));
+  $$("[data-vedi]").forEach((b) => (b.onclick = () => vistaDettaglio(b.dataset.vedi)));
+  $$("a[data-det]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); vistaDettaglio(a.dataset.det); }));
   $$("[data-att]").forEach((b) => (b.onclick = () => {
     const o = S.cte.find((x) => x.id === b.dataset.att);
     if (!o) return;
@@ -1516,7 +1613,9 @@ function vistaImport() {
       else o.prezzi[campo.slice(2)] = v;
     }
     salva(); cache.clear();
-    vai("cte");
+    const f = S.cte.find((x) => x.id === esitiImport.find((e) => e.id)?.id)?.fornitura;
+    if (f) S.forn = f;
+    vai("offerte");
   };
 }
 
@@ -2233,6 +2332,25 @@ document.addEventListener("click", (e) => {
   const abs = urlCompleto(href);
   if (abs) { a.setAttribute("href", abs); a.click(); } else toast("Indirizzo non valido: " + href);
 });
+// schermate secondarie: entrano nella pila
+vistaDettaglio = schermo(vistaDettaglio); vistaSTG = schermo(vistaSTG); vistaAnalisiCte = schermo(vistaAnalisiCte);
+vistaImport = schermo(vistaImport); editor = schermo(editor); vistaDati = schermo(vistaDati); vistaStreaming = schermo(vistaStreaming);
+vistaInsieme = schermo(vistaInsieme); vistaDettaglioInternet = schermo(vistaDettaglioInternet); vistaPacchetto = schermo(vistaPacchetto);
+vistaAltro = schermo(vistaAltro); vistaBolletteLette = schermo(vistaBolletteLette); vistaTutte = schermo(vistaTutte);
+// tutti i pulsanti «‹ Indietro» delle schermate fanno la stessa cosa del tasto indietro di Android
+document.addEventListener("click", (e) => {
+  if (!e.target.closest?.("#indietro, #indietroAltro, #infoIndietro")) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  indietro();
+}, true);
+// tasto (o gesto) indietro di Android: schermata precedente; dalla schermata iniziale, due volte per uscire
+let ultimoIndietro = 0;
+if (nativo()) Promise.resolve().then(() => App.addListener("backButton", () => {
+  if ($("#toast").classList.contains("on") && $("#toast").dataset.esci === "1" && Date.now() - ultimoIndietro < 2500) { App.exitApp(); return; }
+  if (indietro()) return;
+  ultimoIndietro = Date.now();
+  toast("Premi ancora indietro per uscire", 2500); $("#toast").dataset.esci = "1";
+})).catch((e) => console.error("tasto indietro", e));
 const VISTE = { internet: vistaInternet, offerte: vistaOfferte, cte: vistaCte, profilo: vistaProfilo, dati: vistaDati };
 vai("offerte");
 // prima mostra le offerte salvate, poi aggiorna l'app (può ricaricarla), infine scarica le offerte del giorno

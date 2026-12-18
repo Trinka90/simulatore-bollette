@@ -137,3 +137,35 @@ export function classificaDual(offerte, u, ctx, oggiIso) {
   out.sort((a, b) => a.centrale - b.centrale);
   return { lista: out, escluse };
 }
+
+// ------------------------------------------------------------------ offerta della bolletta nei cataloghi passati
+/** Date (AAAA-MM-GG) in cui cercare un'offerta firmata in passato: dall'inizio della bolletta indietro fino a 2 anni. */
+export function dateRicerca(dalIso, oggi = new Date()) {
+  const base = dalIso ? new Date(dalIso + "T12:00:00") : oggi;
+  const out = [];
+  for (const m of [0, 1, 2, 3, 4, 6, 8, 10, 12, 15, 18, 24]) {
+    const d = new Date(base.getFullYear(), base.getMonth() - m, 15);
+    if (d <= oggi) out.push(d);
+  }
+  return out;
+}
+
+/**
+ * Le offerte non più in vendita spariscono dal catalogo di oggi, ma il Portale tiene i file dei giorni passati.
+ * Cerca il codice nei file dei mesi precedenti e restituisce {offerta, data} oppure null.
+ */
+export async function cercaNelPassato(scarica, codice, dalIso, avanzamento = () => {}, oggi = new Date()) {
+  const c = { E: "E", G: "G", D: "D" }[codice?.[6]?.toUpperCase()];
+  if (!c) return null;
+  const date = dateRicerca(dalIso, oggi);
+  for (const [i, d] of date.entries()) {
+    avanzamento(`Cerco nel catalogo di ${d.toLocaleDateString("it-IT", { month: "long", year: "numeric" })} (${i + 1} di ${date.length})…`);
+    let x;
+    try { x = await scaricaUltimo(scarica, (g) => urlOfferte(c, g), offerteValide, d, 4); } catch { continue; }
+    if (!x.testo.toUpperCase().includes(codice)) continue;
+    const { offerte } = leggiOfferte(x.testo, x.data, null);
+    const o = offerte.find((y) => y.id.toUpperCase() === codice);
+    if (o) return { offerta: o, data: x.data };
+  }
+  return null;
+}

@@ -8,6 +8,7 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
+    "@capacitor/app": "^7.1.2",
     "@capacitor/core": "^7.6.9",
     "@capacitor/filesystem": "^7.1.8",
     "@capacitor/share": "^7.0.4",
@@ -21,5 +22,5 @@
     "@capacitor/cli": "^7.6.9",
     "esbuild": "^0.28.2"
   },
-  "versioneNativa": 2
+  "versioneNativa": 3
 }
