@@ -6,6 +6,10 @@ on:
     paths: ["data/**"]
   workflow_dispatch:
 
+env:
+  PUBBLICO: Trinka90/simulatore-bollette-app
+  PUBBLICA_TOKEN: ${{ secrets.PUBBLICA_TOKEN }}
+
 jobs:
   verifica:
     runs-on: ubuntu-latest
@@ -19,3 +23,6 @@ jobs:
           npm ci
           node -e "const d=require('./data/dati.json'); if(!d.tariffe?.luce||!d.indici?.pun) throw new Error('dati.json non valido'); console.log('Dati al', d.aggiornato_al)"
           npm test
+      - name: Pubblica i dati per l'app (repository pubblico)
+        if: env.PUBBLICA_TOKEN != ''
+        run: bash scripts/pubblica-dati.sh

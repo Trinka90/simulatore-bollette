@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+env:
+  PUBBLICO: Trinka90/simulatore-bollette-app
+  PUBBLICA_TOKEN: ${{ secrets.PUBBLICA_TOKEN }}
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -61,12 +65,24 @@ jobs:
             (la prima volta Android chiede di consentire l'installazione da questa fonte).
             Dalla versione 1.0.10 l'app si aggiorna da sola all'apertura.
 
+      - name: Pubblica l'APK nel repository pubblico
+        if: env.PUBBLICA_TOKEN != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ env.PUBBLICO }}
+          token: ${{ secrets.PUBBLICA_TOKEN }}
+          tag_name: v1.0.${{ github.run_number }}
+          name: Simulatore Bollette 1.0.${{ github.run_number }}
+          files: SimulatoreBollette-*.apk
+          make_latest: true
+          body: Scarica il file .apk dal telefono e aprilo per installarlo. Poi l'app si aggiorna da sola.
+
       - name: Pacchetto per l'aggiornamento automatico
         run: |
           (cd www && zip -qr ../web.zip .)
           NATIVA=$(node -p "require('./package.json').versioneNativa")
           SHA=$(sha256sum web.zip | cut -d' ' -f1)
-          REPO=https://github.com/${{ github.repository }}/releases/download
+          REPO=https://github.com/$PUBBLICO/releases/download
           cat > versione.json <<JSON
           {"web": "${{ github.run_number }}", "nativa": $NATIVA, "zip": "$REPO/web/web.zip", "checksum": "$SHA",
            "apk": "$REPO/v1.0.${{ github.run_number }}/SimulatoreBollette-1.0.${{ github.run_number }}.apk", "data": "$(date -u +%FT%TZ)"}
@@ -74,8 +90,11 @@ jobs:
           cat versione.json
 
       - name: Pubblica l'aggiornamento automatico
+        if: env.PUBBLICA_TOKEN != ''
         uses: softprops/action-gh-release@v2
         with:
+          repository: ${{ env.PUBBLICO }}
+          token: ${{ secrets.PUBBLICA_TOKEN }}
           tag_name: web
           name: Aggiornamento automatico (non scaricare)
           make_latest: false
@@ -85,3 +104,7 @@ jobs:
             versione.json
             web.zip
           body: File usati dall'app per aggiornarsi da sola. Non servono da scaricare a mano.
+
+      - name: Pubblica i dati (tariffe, PUN, PSV)
+        if: env.PUBBLICA_TOKEN != ''
+        run: bash scripts/pubblica-dati.sh
