@@ -5,7 +5,7 @@ import { nativo, scaricaTesto } from "./archivio.js";
 
 export const VERSIONE_WEB = __VERSIONE_WEB__;
 export const VERSIONE_NATIVA = __VERSIONE_NATIVA__;
-const URL_VERSIONE = "https://github.com/Trinka90/simulatore-bollette-app/releases/download/web/versione.json";
+const URL_VERSIONE = "https://github.com/Trinka90/simulatore-bollette/releases/download/web/versione.json";
 
 /** Da chiamare subito all'avvio: conferma che questa versione funziona (altrimenti il plugin torna alla precedente). */
 export async function confermaAvvio() {
