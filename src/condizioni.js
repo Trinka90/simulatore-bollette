@@ -1,6 +1,7 @@
 // Condizioni particolari di un'offerta in parole semplici.
 // tipo: "piu" (vantaggio), "attenzione" (vincolo o costo possibile), "info".
-import { statoSconto, finestraMesi, eVariabile } from "./bolletta.js";
+import { statoSconto, finestraMesi, eVariabile, tempiSconto } from "./bolletta.js";
+import { intermediario } from "./fornitori.js";
 
 const n = (v) => String(Math.round(v * 1e6) / 1e6).replace(".", ",");
 const UNITA = { "01": "€/anno", "02": "€/kW all'anno", "03": "€/kWh", "04": "€/Smc", "05": "€", "06": "%" };
@@ -11,10 +12,12 @@ export function condizioniParticolari(o, u = {}) {
   const out = [];
   const add = (tipo, breve, testo) => out.push({ tipo, breve, testo });
 
+  const im = intermediario(o);
+  if (im) add("attenzione", `Tramite ${im.nome}`, `${im.nome} (${im.sito}) è un comparatore, non il fornitore: il contratto è con ${o.venditore || "il venditore"}. Prima di firmare controlla che venditore, codice offerta e prezzi della CTE siano gli stessi che vedi qui.`);
   // sconti
   for (const s of o.sc || []) {
     const v = valoreSconto(s), vBreve = s.p.length > 1 ? "a scaglioni" : v;
-    const quando = quandoSconto(s), dur = "";
+    const quando = quandoSconto(s, o), dur = "";
     const st = statoSconto(s, u);
     if (s.val === "03") { add("info", `Sconto ${vBreve} dal secondo anno`, `${s.n}: ${v} dal secondo anno${s.cond && s.cond !== "00" ? `, solo ${COND[s.cond] || "con una condizione"}` : ""}. Non è nel totale, che riguarda i primi 12 mesi.`); continue; }
     if (s.cond === "00" || !s.cond) add("piu", `Sconto ${vBreve}`, `${s.n}: ${v} ${quando}${dur}, senza condizioni.`);
@@ -100,7 +103,13 @@ function scontoUnitario(s, cod, annuo) {
   }
   return d;
 }
-function quandoSconto(s) {
+function quandoSconto(s, o) {
+  const t = s.p.map((p) => tempiSconto(s, p, o)).find((x) => x);
+  if (t?.modo === "rate" && s.val !== "03" && !s.mese) {
+    if (t.rate.length > 1) return "una tantum, in 2 rate: " + t.rate.map(([m, v]) => `${n(v)} € al ${m}° mese`).join(" e ");
+    return t.certo ? `una tantum, al ${t.rate[0][0]}° mese` : "una tantum (il venditore non dice in quale bolletta: ipotizzo la prima)";
+  }
+  if (t?.modo === "spalmato" && s.val !== "03" && !finestraMesi(s.n) && !s.dur && !s.mese) return `distribuito sulle bollette, circa ${n(Math.round(t.annuo / 12 * 100) / 100)} € al mese`;
   const f = finestraMesi(s.n);
   if (f) return f[0] === f[1] ? `solo nel ${f[0]}° mese` : `dal ${f[0]}° al ${f[1]}° mese`;
   const base = s.val === "01" ? "all'attivazione" : s.val === "03" ? "dal secondo anno" : "nel primo anno";

@@ -1,3 +1,4 @@
+import { dominio } from "./opendata.js";
 // Chi è il venditore: nome leggibile, categoria e link alle recensioni.
 // Categoria assegnata a mano sui principali marchi (nessun dato ufficiale per venditore è pubblico:
 // ARERA pubblica i reclami per venditore solo in forma anonima).
@@ -51,3 +52,23 @@ export const recensioni = (o) => ({
   trustpilot: `https://it.trustpilot.com/search?query=${encodeURIComponent(o.sito || o.venditore)}`,
   google: `https://www.google.com/search?q=${encodeURIComponent(`${o.venditore} luce gas recensioni`)}`,
 });
+
+// Comparatori e intermediari: il venditore può indicare il loro sito come "pagina dell'offerta".
+const COMPARATORI = { "cipcip.it": "CipCip", "facile.it": "Facile.it", "segugio.it": "Segugio.it", "luce-gas.it": "Selectra", "selectra.net": "Selectra",
+  "comparasemplice.it": "ComparaSemplice", "sostariffe.it": "SosTariffe", "switcho.it": "Switcho", "papernest.it": "papernest" };
+const radice = (d) => d.split(".").slice(-2).join(".");
+/** Comparatore riconosciuto dal link o dal nome dell'offerta: {nome, sito} oppure null. */
+export function intermediario(o) {
+  const r = radice(dominio(o.url));
+  if (COMPARATORI[r]) return { nome: COMPARATORI[r], sito: r };
+  return /\bcip\s?cip\b/i.test(o.nome || "") ? { nome: "CipCip", sito: "cipcip.it" } : null;
+}
+/** Sito diverso da quello del venditore a cui porta il link (non è per forza un intermediario): dominio oppure null. */
+export function linkEsterno(o) {
+  const d = dominio(o.url), s = o.sito || "";
+  if (!s || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(d) || radice(d) === radice(s) || /(^|\.)ilportaleofferte\.it$/.test(d)) return null;
+  const nome = (x) => radice(x).split(".")[0].replace(/-/g, "");
+  // stesso marchio con un altro dominio (es. metanonord.it / metanonord.com, segnoverde-webcli.…)
+  const base = nome(s).slice(0, 5);
+  return d.replace(/-/g, "").includes(base) ? null : d;
+}

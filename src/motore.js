@@ -26,7 +26,8 @@ export class Risultato {
     return this.voci.filter((v) => v.gruppo !== "iva" && v.gruppo !== "altro").reduce((a, v) => a + v.importo, 0);
   }
   get totale() {
-    return this.voci.reduce((a, v) => a + v.importo, 0);
+    // le voci sono già al centesimo: si tolgono i residui dei decimali (e il "-0,00")
+    return Math.round(this.voci.reduce((a, v) => a + v.importo, 0) * 100) / 100 + 0;
   }
   get costoUnitario() {
     return this.quantita ? (this.totale - this.gruppo("altro")) / this.quantita : null;

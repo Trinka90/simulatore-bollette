@@ -153,3 +153,40 @@ test("perdite di rete: prezzo dell'energia effettivo e stato per la classifica",
   const d = daCte({ id: "c", ...bozzaOfferta(analizza("Offerta luce prezzo fisso F0 0,11 €/kWh. Il Prezzo Luce è comprensivo delle perdite di rete. Costo fisso anno 60,00 €/anno."), "x.pdf") });
   assert.equal(statoPerdite(d).chiave, "comprese");
 });
+
+test("sconti una tantum: mai bollette negative, il resto passa alla bolletta dopo", async () => {
+  const { tempiSconto, CREDITO_RINVIATO, CREDITO_USATO } = await import("../src/bolletta.js");
+  const base = { id: "b", forn: "LUCE", tipo: "fisso", fasce: "01", idx: [], disp: [], reg: [], cond: [], perditeIncluse: true,
+    comp: [{ n: "Prezzo", m: "04", p: [{ f: "01", pr: 0.12, u: "03" }] }, { n: "Quota", m: "01", p: [{ f: null, pr: 96, u: "01" }] }] };
+  const sc = (n, pr, u = "05") => ({ n, d: n, val: "02", iva: true, cond: "00", p: [{ u, pr }] });
+  const u = { ...milano, luce: { potenzaKw: 3, annuo: 1200, mesi: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, 100])), canoneRai: false } };
+  const senza = simulaOfferta({ ...base, sc: [] }, u, ctx);
+  const con = simulaOfferta({ ...base, sc: [sc("Bonus Fornitura 150", 150)] }, u, ctx);
+  assert.ok(con.every((m) => m.risultato.totale > -0.005), "nessuna bolletta sotto zero");
+  vicino(con[0].risultato.totale, 0, 0.005, "prima bolletta a zero");
+  assert.ok(con[0].risultato.voci.some((v) => v.descrizione === CREDITO_RINVIATO) && con[1].risultato.voci.some((v) => v.descrizione === CREDITO_USATO));
+  vicino(totaleMesi(senza) - totaleMesi(con), 150 * 1.1, 0.03, "il bonus vale per intero");
+  // premio fedeltà: arriva al 12° mese, l'eccedenza è credito residuo
+  const fed = simulaOfferta({ ...base, sc: [sc("Sconto Fedeltà 12 mesi", 100)] }, u, ctx);
+  vicino(fed[0].risultato.totale, senza[0].risultato.totale, 0.005, "prima bolletta senza sconto");
+  vicino(fed[11].risultato.totale, 0, 0.005, "ultima a zero");
+  vicino(fed[11].creditoResiduo, 110 - senza[11].risultato.totale, 0.02, "credito residuo");
+  // "una tantum" scritto nel nome anche se l'unità è €/anno; €/anno normale spalmato
+  assert.deepEqual(tempiSconto(sc("Bonus 24 € una tantum", 24, "01"), { u: "01", pr: 24 }).rate, [[1, 24]]);
+  assert.equal(tempiSconto(sc("Bonus mensile 5 € per 24 mesi", 60, "01"), { u: "01", pr: 60 }).modo, "spalmato");
+  assert.deepEqual(tempiSconto(sc("Bonus 6 mese", 10), { u: "05", pr: 10 }).rate, [[6, 10]]);
+  assert.deepEqual(tempiSconto(sc("Bonus E.ON", 30), { u: "05", pr: 30 }, { descr: "bonus di 30 € che verrà erogato in 2 rate: 15 € sulla prima bolletta utile dalla data di attivazione della fornitura e 15 € sulla bolletta che contabilizza i consumi relativi al dodicesimo mese" }).rate, [[1, 15], [12, 15]]);
+  // bolletta su misura di due mesi: comprende l'accredito del 6° mese
+  const b = bollettaPersonalizzata({ ...base, sc: [sc("Bonus 6 mese", 10)] }, u, ctx, { dal: "2027-02-01", al: "2027-03-31", kwh: 200 });
+  assert.ok(b.risultato.voci.some((v) => v.importo === -10));
+});
+
+test("intermediari: CipCip riconosciuto, altri siti dello stesso fornitore no", async () => {
+  const { intermediario, linkEsterno } = await import("../src/fornitori.js");
+  const sv = { sito: "segnoverde.it", nome: "Segno-V-Luce Fix", url: "https://www.cipcip.it/offerta" };
+  assert.equal(intermediario(sv).nome, "CipCip"); assert.equal(linkEsterno(sv), "www.cipcip.it".replace("www.", ""));
+  const portale = { ...sv, url: "https://segnoverde-webcli.serviceict.it/PortaleClienti" };
+  assert.equal(intermediario(portale), null); assert.equal(linkEsterno(portale), null);
+  assert.equal(linkEsterno({ sito: "recenergy.it", nome: "x", url: "https://plugenergy.it" }), "plugenergy.it");
+  assert.equal(linkEsterno({ sito: "a.it", nome: "x", url: "" }), null);
+});

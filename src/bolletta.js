@@ -80,6 +80,31 @@ export function finestraMesi(nome) {
   if (m && num(m[1])) return [num(m[1]), num(m[1])];
   return null;
 }
+/**
+ * Quando arriva uno sconto in € (non a consumo). I venditori spesso non dichiarano il mese, quindi:
+ * - {modo: "rate", rate: [[mese, €], …], certo}: accredito una tantum nel mese di fornitura indicato (certo = il mese è scritto);
+ * - {modo: "spalmato", annuo}: sconto su un corrispettivo annuo, segue il corrispettivo mese per mese;
+ * - null: non è uno sconto in €.
+ */
+export function tempiSconto(s, p, off = {}) {
+  const nome = `${s.n || ""} ${s.d && s.d !== s.n ? s.d : ""}`;
+  if (p.u === "01" && !/una\s+tantum/i.test(nome)) return { modo: "spalmato", annuo: p.pr };
+  if (p.u !== "05" && p.u !== "01") return null;
+  if (p.u === "05" && /(?:su|sul|sulla)\s+(?:corr|quota|commercializz)|commercializzazione/i.test(nome)) return { modo: "spalmato", annuo: p.pr };
+  // "erogato in 2 rate: 15 € sulla prima bolletta … e 15 € sulla bolletta … relativi al dodicesimo mese"
+  const r = /in\s+2\s+rate:?\s*(\d+(?:,\d+)?)\s*€\s+sulla\s+prima[\s\S]{0,120}?\s(\d+(?:,\d+)?)\s*€\s+sulla\s+bolletta[\s\S]{0,80}?dodicesimo/i.exec(off.descr || "");
+  if (r) {
+    const [x, y] = [r[1], r[2]].map((v) => Number(v.replace(",", ".")));
+    if (Math.abs(x + y - p.pr) < 0.01) return { modo: "rate", rate: [[1, x], [12, y]], certo: true };
+  }
+  const fin = finestraMesi(nome) || finestraFedelta(nome);
+  return { modo: "rate", rate: [[fin ? fin[0] : 1, p.pr]], certo: !!fin || /prima\s+(?:bolletta|fattura)/i.test(nome) };
+}
+/** "Sconto Fedeltà 12 mesi": premio che matura dopo N mesi, quindi si riceve nel mese N. */
+function finestraFedelta(nome) {
+  const m = /fedelt\S*\s+(\d{1,2})\b/i.exec(nome);
+  return m ? [Number(m[1]), Number(m[1])] : null;
+}
 function valeNelMese(x, k, a, m) {
   if (x.dur && k >= x.dur) return false;
   const f = fino(x.fino);
@@ -137,6 +162,8 @@ export function calcolaBolletta(off, per, k, cons, u, annuo, ctx, scenario = "ce
 export function statoSconto(s, u) {
   const cond = s.cond || "00";
   if (s.val === "03") return { applicato: false, motivo: "vale solo dopo i primi 12 mesi" };
+  if ((s.p || []).some((p) => (p.u === "03" && Math.abs(p.pr) > 2) || (p.u === "04" && Math.abs(p.pr) > 10)))
+    return { applicato: false, motivo: "importo impossibile nei dati del venditore (probabile errore di unità)" };
   if (cond === "00") return { applicato: true };
   if ((cond === "01" || cond === "02") && u.bollettaWeb) return { applicato: true, condizione: CONDIZIONI_SCONTO[cond] };
   if (cond === "03" && u.bollettaWeb && u.domiciliazione) return { applicato: true, condizione: CONDIZIONI_SCONTO[cond] };
@@ -152,19 +179,26 @@ function sconti(off, k, a, m, mesi, q, perFascia, u, annuo, baseVendita, regolat
     const st = statoSconto(s, u);
     if (!st.applicato) { note.add(`Sconto «${s.n}» non conteggiato: ${st.motivo}.`); continue; }
     const fin = s.mese ? null : finestraMesi(s.n);
-    if (fin) { if (k + 1 < fin[0] || k + 1 > fin[1]) continue; }
-    else if (!valeNelMese(s, k, a, m)) continue;
-    const primo = s.mese ? true : fin ? k + 1 === fin[0] : k === 0;
+    const vale = fin ? k + 1 >= fin[0] && k + 1 <= fin[1] : valeNelMese(s, k, a, m);
+    // una bolletta di più mesi comprende gli accrediti di tutti i mesi che copre
+    const nMesi = Math.max(1, Math.round(mesi));
     for (const p of s.p) {
       let imp = 0, descr = s.n;
+      const tempi = tempiSconto(s, p, off);
+      if (tempi?.modo === "rate") {
+        if (s.mese) imp = s.mese === m ? p.pr : 0;
+        else if (valeNelMese({ fino: s.fino }, k, a, m)) for (const [mese, val] of tempi.rate) if (mese > k && mese <= k + nMesi) imp += val;
+        if (imp) out.push({ nome: `${s.n}${/una\s+tantum/i.test(s.n) ? "" : " (una tantum)"}`, importo: -Math.abs(imp), iva: s.iva });
+        continue;
+      }
+      if (!vale) continue;
       const quota = (val) => {
         if (p.da == null && !p.a) return val;
         const lo = p.da || 0, hi = p.a || Infinity;
         return annuo > 0 ? val * Math.max(0, Math.min(annuo, hi) - lo) / annuo : 0;
       };
       switch (p.u) {
-        case "01": imp = p.pr * mesi / 12; break;
-        case "05": imp = primo ? p.pr : 0; descr += " (una tantum)"; break;
+        case "01": case "05": imp = tempi.annuo * mesi / 12; break;
         case "02": imp = p.pr * (u.luce?.potenzaKw || 0) * mesi / 12; break;
         case "03": case "04": {
           const f = FASCIA_SCONTO[s.cod];
@@ -401,20 +435,44 @@ function bollettaGas(off, per, k, smc, u, annuo, ctx, scenario) {
   return { risultato: r, applicati: app };
 }
 
+// ------------------------------------------------------------------ credito
+export const CREDITO_USATO = "Credito dalla bolletta precedente", CREDITO_RINVIATO = "Credito che passa alla bolletta successiva";
+/**
+ * Una bolletta non va sotto zero: se uno sconto supera l'importo, il resto diventa credito per la bolletta dopo.
+ * Aggiunge le voci a `r` e restituisce il credito che resta.
+ */
+export function applicaCredito(r, credito = 0) {
+  if (credito > 0.004) r.voci.push(voce("altro", CREDITO_USATO, 1, "", -credito, -credito, null));
+  const tot = r.totale;
+  if (tot > -0.005) return 0;
+  const resto = Math.round(-tot * 100) / 100;
+  r.voci.push(voce("altro", CREDITO_RINVIATO, 1, "", resto, resto, null));
+  if (!r.avvisi.some((x) => x.startsWith("Il bonus supera"))) r.avvisi.push("Il bonus supera l'importo di una bolletta: la bolletta va a zero e il resto passa alla successiva. È l'ipotesi più comune, ma il venditore può fare diversamente: controlla nella CTE.");
+  return resto;
+}
+
 // ------------------------------------------------------------------ 12 mesi
 /** u.ingresso = "AAAA-MM": primo mese con il nuovo fornitore. */
 export function simulaOfferta(off, u, ctx, scenario = "centrale", nMesi = 12) {
   const consumi = consumiMensili(u, off.forn, ctx.R);
   const annuo = Object.values(consumi).reduce((a, b) => a + b, 0);
   const rip = u.luce?.ripartizione || ctx.R.profilo_luce.ripartizione_fasce;
-  return mesiDa(u.ingresso, nMesi).map(([a, m], k) => {
+  let credito = 0;
+  const out = mesiDa(u.ingresso, nMesi).map(([a, m], k) => {
     const per = Periodo.mese(a, m);
     const q = consumi[m];
     const cons = off.forn === "LUCE" ? { F1: q * rip.F1, F2: q * rip.F2, F3: q * rip.F3 } : q;
     const { risultato, applicati } = calcolaBolletta(off, per, k, cons, u, annuo, ctx, scenario);
+    credito = applicaCredito(risultato, credito);
     return { anno: a, mese: m, periodo: per, consumo: q, unita: off.forn === "LUCE" ? "kWh" : "Smc", risultato, applicati,
       etichetta: `${MESI[m - 1][0].toUpperCase()}${MESI[m - 1].slice(1)} ${a}`, simulato: applicati.some((x) => x.tipo === "SIMULATO") };
   });
+  if (credito > 0.004) {
+    const ult = out[out.length - 1];
+    ult.creditoResiduo = credito;
+    ult.risultato.avvisi.push(`Dopo ${nMesi} mesi restano ${credito.toFixed(2).replace(".", ",")} € di credito da usare nelle bollette seguenti: non sono contati nel totale.`);
+  }
+  return out;
 }
 
 export const totaleMesi = (mesi) => mesi.reduce((s, x) => s + x.risultato.totale, 0);
@@ -468,7 +526,9 @@ export function bollettaPersonalizzata(off, u, ctx, { dal, al, kwh, fasce, smc }
   const rip = u.luce?.ripartizione || ctx.R.profilo_luce.ripartizione_fasce;
   const cons = off.forn === "LUCE" ? (fasce || { F1: kwh * rip.F1, F2: kwh * rip.F2, F3: kwh * rip.F3 }) : smc;
   const annuo = consumoAnnuo(u, off.forn, ctx.R);
-  return { periodo: per, ...calcolaBolletta(off, per, k, cons, u, annuo, ctx, scenario) };
+  const b = calcolaBolletta(off, per, k, cons, u, annuo, ctx, scenario);
+  applicaCredito(b.risultato);
+  return { periodo: per, ...b };
 }
 
 export { ym };
@@ -528,6 +588,7 @@ export function scontiEPenali(off, mesi, u) {
     const nome = v.descrizione.replace(/^Sconto( non soggetto a IVA)?: /, "");
     const x = applicati.get(nome) || { nome, totale: 0, mesi: 0, iva: v.gruppo !== "altro" };
     x.totale -= v.importo; x.mesi++;
+    (x.quando ||= []).push(m.etichetta);
     applicati.set(nome, x);
   }
   const esclusi = off.sc.map((s) => ({ s, st: statoSconto(s, u) })).filter((x) => !x.st.applicato)

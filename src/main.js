@@ -11,7 +11,7 @@ import { DATI_URL } from "./config.js";
 import { condizioniParticolari, richiedeInternet, riservataGruppo } from "./condizioni.js";
 import { costoInternet, costoUscita, classificaInternet, offertaMia, migliore as miglioreNet, incerta, descriviFasi, analizzaSintesi, TECNO } from "./internet.js";
 import catalogoInternet from "../data/internet.json";
-import { categoria, nomeFornitore, ETICHETTE, recensioni } from "./fornitori.js";
+import { categoria, nomeFornitore, ETICHETTE, recensioni, linkEsterno } from "./fornitori.js";
 import { App } from "@capacitor/app";
 import { confermaAvvio, controllaAggiornamento, VERSIONE_WEB } from "./aggiorna-app.js";
 import { analizzaBolletta, consumiDaBollette } from "./bolletta-pdf.js";
@@ -749,7 +749,7 @@ const trovaOfferta = (id) => id.startsWith("ATTUALE-") ? offertaAttuale(id.slice
 function sezioneScontiPenali(o, sp) {
   let html = `<section class="sez" id="s-sconti"><h3>Sconti e penali</h3>`;
   html += `<div class="sub-h ok">Sconti inclusi nel totale</div>`;
-  html += sp.applicati.length ? `<table class="lista">${sp.applicati.map((x) => `<tr><td>${h(x.nome)}<div class="frase">${x.mesi === 1 ? "una volta" : `in ${x.mesi} bollette`}${x.iva ? ", prima dell'IVA" : ", fuori campo IVA"}</div></td>
+  html += sp.applicati.length ? `<table class="lista">${sp.applicati.map((x) => `<tr><td>${h(x.nome)}<div class="frase">${x.mesi === 1 ? `una volta, nella bolletta di ${h((x.quando?.[0] || "").toLowerCase())}` : `distribuito su ${x.mesi} bollette, circa ${eur(x.totale / x.mesi)} l'una`}${x.iva ? ", prima dell'IVA" : ", fuori campo IVA"}</div></td>
       <td class="r num ok">−${eur(x.totale)}</td></tr>`).join("")}<tr class="t"><td>Totale sconti in 12 mesi</td><td class="r num ok">−${eur(sp.totApplicati)}</td></tr></table>`
     : `<p class="small mut">Nessuno sconto incluso.</p>`;
   if (sp.esclusi.length) {
@@ -790,7 +790,8 @@ function schedaOfferta(o) {
       <p class="small mut">Trasporto, oneri di sistema e imposte non dipendono dal venditore: sono uguali per tutti e calcolati con i valori ARERA.</p></section>
     <section class="sez" id="s-info"><h3>Condizioni e contatti</h3><table class="kv">${righe.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>
       ${o.descr ? `<p class="small mut">${h(o.descr)}</p>` : ""}
-      <div class="row">${urlCompleto(o.url) ? `<a class="btn sec" href="${h(urlCompleto(o.url))}" target="_blank" rel="noopener">Pagina dell'offerta</a>` : ""}${o.tel ? `<a class="btn sec" href="tel:${h(o.tel)}">Chiama</a>` : ""}</div></section>`;
+      <div class="row">${urlCompleto(o.url) ? `<a class="btn sec" href="${h(urlCompleto(o.url))}" target="_blank" rel="noopener">Pagina dell'offerta</a>` : ""}${o.tel ? `<a class="btn sec" href="tel:${h(o.tel)}">Chiama</a>` : ""}</div>
+      ${linkEsterno(o) ? `<p class="small mut">Il link indicato dal venditore apre <b>${h(linkEsterno(o))}</b>, non ${h(o.sito)}.</p>` : ""}</section>`;
 }
 
 function vistaDettaglio(id, scenario = "centrale") {
