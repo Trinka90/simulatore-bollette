@@ -1,6 +1,6 @@
 {
   "versione": 3,
-  "aggiornato_al": "2026-12-07",
+  "aggiornato_al": "2026-12-22",
   "tariffe": {
     "_nota": "Componenti regolate. Ogni blocco ha validita e fonte. Aggiornare i valori ogni trimestre (oneri) e ogni anno (rete).",
     "luce": {
@@ -152,7 +152,7 @@
   },
   "indici": {
     "_nota": "Indici di mercato mensili. 'reale' = valore pubblicato. I mesi assenti vengono SIMULATI secondo 'metodo_simulazione'. Aggiornare ogni mese aggiungendo il valore reale.",
-    "aggiornato_al": "2026-12-07",
+    "aggiornato_al": "2026-12-22",
     "pun": {
       "unita": "€/kWh",
       "fonte": "GME, PDF mensile «Prezzo medio di acquisto per fasce orarie» (aggiornamento automatico); F0 e F23 pesati sulle ore di fascia",
@@ -252,28 +252,29 @@
         "2026-07": 0.606917,
         "2026-08": 0.686889,
         "2026-09": 0.78,
-        "2026-10": 0.932574
+        "2026-10": 0.932574,
+        "2026-11": 0.955116
       },
       "fonte_mesi": {
-        "2026-10": "MGP-GAS GME 88.12 €/MWh, media di Ottobre 2026"
+        "2026-10": "MGP-GAS GME 88.12 €/MWh, media di Ottobre 2026",
+        "2026-11": "MGP-GAS GME 90.25 €/MWh, media di Novembre 2026"
       },
       "forward": {
-        "2026-11": 0.907598,
         "2026-12": 1.024223,
-        "2027-01": 1.044119,
-        "2027-02": 1.054278,
-        "2027-03": 1.036393,
-        "2027-04": 0.745996,
-        "2027-05": 0.745996,
-        "2027-06": 0.745996,
-        "2027-07": 0.787587,
-        "2027-08": 0.787587,
-        "2027-09": 0.787587,
-        "2027-10": 0.769278,
-        "2027-11": 0.769278,
-        "2027-12": 0.769278
+        "2027-01": 0.955222,
+        "2027-02": 0.9512,
+        "2027-03": 0.925272,
+        "2027-04": 0.6662,
+        "2027-05": 0.6662,
+        "2027-06": 0.6662,
+        "2027-07": 0.678264,
+        "2027-08": 0.678264,
+        "2027-09": 0.678264,
+        "2027-10": 0.658263,
+        "2027-11": 0.658263,
+        "2027-12": 0.658263
       },
-      "forward_fonte": "Prezzi di controllo MT-GAS GME a fine Ottobre 2026 (https://www.mercatoelettrico.org/Portals/0/Documents/it-IT/202610_Dati_di_sintesi_gas_mensile.pdf)"
+      "forward_fonte": "Prezzi di controllo MT-GAS GME a fine Novembre 2026 (https://www.mercatoelettrico.org/Portals/0/Documents/it-IT/202611_Dati_di_sintesi_gas_mensile.pdf)"
     },
     "cdispd": {
       "unita": "€/kWh",
