@@ -1,8 +1,8 @@
 // Testi e formati condivisi tra app e PDF.
 import { FASCIA, NOMI_REGOLATE, CONDIZIONI_SCONTO, eVariabile } from "./bolletta.js";
 
-export const eur = (v, d = 2) => (v ?? 0).toLocaleString("it-IT", { minimumFractionDigits: d, maximumFractionDigits: d }) + " €";
-export const nf = (v, d = 6) => (v == null || Number.isNaN(v) ? "—" : Number(v).toLocaleString("it-IT", { minimumFractionDigits: 0, maximumFractionDigits: d }));
+export const eur = (v, d = 2) => (v ?? 0).toLocaleString("it-IT", { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: "always" }) + " €";
+export const nf = (v, d = 6) => (v == null || Number.isNaN(v) ? "—" : Number(v).toLocaleString("it-IT", { minimumFractionDigits: 0, maximumFractionDigits: d, useGrouping: "always" }));
 export const dataIt = (iso) => (iso ? iso.split("-").reverse().join("/") : "—");
 export const MESI_NOMI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
 export const meseIt = (ym) => { const [a, m] = ym.split("-").map(Number); return `${MESI_NOMI[m - 1]} ${a}`; };

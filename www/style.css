@@ -217,3 +217,55 @@ table.lista tr[data-det]{cursor:pointer}
 .mesi-barre div{background:var(--pri);border-radius:4px 4px 0 0;position:relative;min-height:4px}
 .mesi-barre div.sim{background:#8fb6cf}
 .mesi-et{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;font-size:10px;color:var(--mut);text-align:center}
+
+/* schermata principale: prima la risposta */
+.prof-det{background:var(--card);border:1px solid var(--line);border-radius:12px}
+.prof-det>summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;min-height:52px;cursor:pointer}
+.prof-det>summary::-webkit-details-marker{display:none}
+.prof-det summary b{display:block;font-size:15px}.prof-det summary small{font-size:13px;color:#566374}
+.prof-det .mod{color:var(--pri-ink);font-weight:600;font-size:14.5px}
+.prof-det[open] .mod{visibility:hidden}
+.prof-det .rapida{border:0;border-top:1px solid var(--line);border-radius:0 0 12px 12px;margin:0}
+.risposta{padding:14px 4px 6px;font-size:16px}
+.risposta h2,.alternative h2{font-size:19px;margin:0}
+.risposta h2{font-size:16px;font-weight:600;color:#566374}
+.prezzone{display:flex;align-items:baseline;gap:8px}
+.prezzone b{font-size:62px;line-height:1.08;font-weight:760;letter-spacing:-1.5px;font-variant-numeric:tabular-nums}
+.prezzone span{font-size:19px;color:#566374}
+.chi{font-size:20px;font-weight:700;margin-top:6px;overflow-wrap:anywhere}
+.cosa{color:#566374;overflow-wrap:anywhere}
+.esito{background:#e2f3e8;color:#1b5e38;border-radius:12px;padding:13px 15px;margin-top:14px;font-size:14.5px}
+.esito>b{display:block;font-size:18px}
+.esito.fermo{background:#e6edf3;color:#33414f}
+.esito .btn.ghost,.patto .btn.ghost{display:inline;padding:0;min-height:0;font-size:inherit;text-decoration:underline;color:inherit}
+.punti{list-style:none;margin:14px 0;padding:0;display:flex;flex-direction:column;gap:9px}
+.punti li{display:flex;gap:10px;line-height:1.35}
+.punti svg{flex:none;width:20px;height:20px;margin-top:1px;fill:none;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round;stroke:#566374}
+.punti .ok svg{stroke:#1f7a47}.punti .att svg{stroke:#9a5b00}
+.risposta .btn.full{min-height:50px;font-size:16.5px;border-radius:12px}
+.risposta .btn.ghost.full{min-height:46px;font-size:15.5px}
+.spesa{border-top:1px solid #d5dde5;margin-top:8px;padding-top:12px}
+.spesa label{font-size:16px;color:var(--ink);margin:0 0 8px}
+.spesa-r{display:flex;gap:8px}.spesa-r input{flex:1;min-width:0}.spesa-r .btn{flex:none}
+.spesa .btn.ghost{min-height:44px}
+.alternative{margin:20px 0}
+.alternative>p{margin:2px 0 10px;color:#566374}
+.righe-off{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.riga-off{display:flex;justify-content:space-between;gap:14px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:15px/1.4 system-ui;padding:13px 15px;cursor:pointer}
+.riga-off:last-child{border-bottom:0}
+.riga-off b{display:block;font-size:16px}.riga-off small{display:block;font-size:13.5px;color:#566374;overflow-wrap:anywhere}
+.riga-off i{display:block;font-style:normal;font-size:13.5px;font-weight:600;color:var(--pri-ink)}
+.riga-off em{display:block;font-style:normal;font-size:13.5px;font-weight:600;color:#8a4b00;margin-top:2px}
+.ro-t{min-width:0}.ro-p{text-align:right;white-space:nowrap}.ro-p b{font-size:19px;font-variant-numeric:tabular-nums}
+.patto{margin:26px -14px 0;padding:16px 18px;background:#e6edf3;color:#42505f;font-size:14px;line-height:1.5}
+.intro{font-size:18px;line-height:1.4;margin:6px 0 14px}
+.conto{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}
+.conto b{white-space:nowrap;font-variant-numeric:tabular-nums}.conto.tot{font-size:17px;font-weight:700;border-bottom:0}
+.sez details summary{cursor:pointer;color:var(--pri-ink);font-weight:600;padding:10px 0}
+.regole{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:7px}
+.controllo{border-radius:12px;padding:12px 14px;margin:10px 0;background:#e2f3e8}
+.controllo.parziale{background:var(--pri-soft)}.controllo.diverso{background:var(--warn-soft);border:1px solid #f3dfb6}
+.controllo .punti{margin:8px 0 4px}
+button:focus-visible,summary:focus-visible,[role=button]:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+.punti li.ok,.punti li.att,.punti li.info{color:var(--ink)}
+.alternative .sw{margin-top:8px;min-height:48px;font-size:15px;color:var(--ink)}
