@@ -276,3 +276,34 @@ button:focus-visible,summary:focus-visible,[role=button]:focus-visible{outline:3
 .letto summary span{color:#566374}.letto summary b{text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .letto .frase{padding:0 0 10px}
 .sez h3{overflow-wrap:anywhere}
+
+/* confronto con il mercato */
+.mercato{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+.card .mercato,.hero .mercato,.sez .mercato{padding:12px 0 0;margin:12px 0 0;border:0;border-top:1px solid var(--line);border-radius:0;background:none}
+.mercato h3{font-size:15px;margin:0 0 6px}
+.mercato p{margin:8px 0 0}
+.m-esito{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.m-esito b{font-size:24px;line-height:1.2}
+.m-esito span{color:var(--mut)}
+.m-ottima .m-esito b,.m-buona .m-esito b{color:var(--ok)}
+.m-media .m-esito b{color:var(--warn)}
+.m-cara .m-esito b{color:var(--bad)}
+.m-barra{margin:40px 0 14px;position:relative}
+.m-zone{display:flex;gap:2px;height:10px;border-radius:5px;overflow:hidden}
+.m-zone i:nth-child(1){background:var(--ok)}
+.m-zone i:nth-child(2){background:#e0b050}
+.m-zone i:nth-child(3){background:#d9776b}
+.m-io{position:absolute;top:-6px;width:4px;height:22px;margin-left:-2px;border-radius:2px;background:var(--ink);box-shadow:0 0 0 2px var(--card)}
+.m-io span{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);white-space:nowrap;font-weight:700;font-size:14px}
+.m-io span.sx{left:0;transform:none}
+.m-io span.dx{left:auto;right:0;transform:none}
+.m-sotto{display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--mut)}
+.m-sotto span:last-child{text-align:right}
+.m-sotto b{display:block;color:var(--ink);font-size:14px}
+.m-tab{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.m-tab th,.m-tab td{padding:8px 4px;text-align:right;border-bottom:1px solid var(--line2)}
+.m-tab th:first-child{text-align:left;padding-left:0}
+.m-tab th{text-transform:none;letter-spacing:0;background:none;color:var(--ink)}
+.m-tab thead th{font-size:12px;font-weight:500;color:var(--mut)}
+.m-tab tbody th{font-weight:500}
+.m-tab .io th,.m-tab .io td{font-weight:700}

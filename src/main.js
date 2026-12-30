@@ -24,6 +24,7 @@ import { analisiCompleta, completaDaAnalisi, serviziObbligatori } from "./cte-an
 import { areaSTG, curva, soglie, fraseSoglie, restare, GRIGLIA, FINE_STG } from "./stg.js";
 import { secondoAnno } from "./scelta.js";
 import { controllaBolletta } from "./controllo.js";
+import { posizioneMercato, causaDifferenza, mediana } from "./mercato.js";
 import datiInclusi from "../data/dati.json";
 import comuniDb from "../data/comuni.json";
 
@@ -718,7 +719,7 @@ async function vistaOfferte() {
 
   let html = `<div class="intest">${segForn(u)}${profiloBreve(S.forn)}</div>` + avvisoVecchie() + bannerNotifiche() + avvisoControllo(S.forn);
   if (best) {
-    html += rispostaHtml(resta ? att : best, { att, best, resta, risp: rispAtt, u });
+    html += rispostaHtml(resta ? att : best, { att, best, resta, risp: rispAtt, u }) + (att ? boxMercato(att, lista) : "");
     // confronto: le più vicine per prezzo, una per fornitore, e la migliore dell'altro tipo di prezzo
     const righe = [], visti = new Set(resta ? [] : [best.offerta.venditore]);
     for (const r of inGara) {
@@ -1207,7 +1208,7 @@ $("#fileBolletta").addEventListener("change", async (e) => {
   }
   // contratti e CTE caricati tra le bollette: vanno letti come CTE (prima finivano nel profilo come bollette sbagliate)
   if (contratti.length) {
-    if (!esitiBollette.length) { await importaCte(contratti); toast("Era un contratto, non una bolletta: l'ho letto tra le CTE", 5000); return; }
+    if (!esitiBollette.length) { await importaCte(contratti); toast("Non è una bolletta: l'ho letto come contratto o CTE", 5000); return; }
     await importaCte(contratti);
     toast(`${contratti.length} contratt${contratti.length > 1 ? "i" : "o"} letti tra le CTE`, 4000);
   }
@@ -1406,7 +1407,7 @@ function rigaAltro(r, i, c, es) {
 function confrontoAltraBolletta(es, salvata = false) {
   const c = calcolaAltro(es), forn = es.b.forn, un = forn === "LUCE" ? "kWh" : "Smc";
   const top = c.lista.slice(0, 5);
-  const piazz = c.rMia ? `<div class="big-tot" style="font-size:22px">${c.pos + 1}° posto<span> su ${c.lista.length} offerte · ${eur(c.rMia.centrale, 0)} all'anno</span></div>` : "";
+  const piazz = c.rMia ? boxMercato(c.rMia, c.lista, { titolo: "Com'è messa la sua offerta", chi: "La sua", link: false, suo: true }) : "";
   return `<section class="sez"><h3>${forn === "LUCE" ? "💡" : "🔥"} ${salvata ? h(nomeAltro(es)) : `Confronto per ${h(es.file)}`}</h3>
     ${salvata ? "" : `<label class="small">Di chi è? <input data-nome value="${h(es.nome || "")}" placeholder="es. Papà" style="width:150px"></label>`}
     ${piazz}
@@ -1415,7 +1416,6 @@ function confrontoAltraBolletta(es, salvata = false) {
     <table class="lista">${top.map((r, i) => rigaAltro(r, i, c, es)).join("")}
       ${c.pos >= 5 ? `<tr><td colspan="2" class="mut small">…</td></tr>${rigaAltro(c.rMia, c.pos, c, es)}` : ""}
       ${c.rMia ? "" : `<tr><td colspan="2" class="mut small">Offerta attuale non ricostruibile da questa bolletta: carica la CTE o inserisci i prezzi.</td></tr>`}</table>
-    ${c.rMia && top[0] && top[0] !== c.rMia ? `<p class="small">Con la migliore offerta risparmierebbe circa <b>${eur(c.rMia.centrale - top[0].centrale, 0)} all'anno</b>. ${(() => { const n = c.lista.filter((r) => r.centrale < c.rMia.centrale).length; return n === 1 ? "Solo 1 offerta costa meno della sua." : `${n} offerte costano meno della sua.`; })()} Spesa dei prossimi 12 mesi, IVA inclusa, senza canone RAI.</p>` : c.rMia ? `<p class="small">La sua offerta è la più conveniente.</p>` : ""}
     ${salvata ? `<div class="row"><button class="btn sec" data-classifica-altro="${es.id}">Classifica completa</button><button class="btn del" data-del-altro="${es.id}">Elimina</button></div>` : ""}
   </section>`;
 }
@@ -1589,11 +1589,39 @@ function posizioneCte(o) {
 function boxPosizione(o) {
   const p = posizioneCte(o);
   if (!p) return "";
-  const diff = p.r.centrale - p.migliore.centrale;
-  return `<div class="card" style="margin-top:8px"><div class="small mut">Con i tuoi consumi, in 12 mesi</div>
-    <div class="big-tot" style="font-size:24px">${eur(p.r.centrale, 0)}</div>
-    <div class="small">${p.pos + 1}ª su ${p.tot} offerte ${diff > 1 ? `· la più conveniente (<a href="#" data-det="${h(p.migliore.offerta.id)}">${h(p.migliore.offerta.venditore)} — ${h(nomeBello(p.migliore.offerta.nome))}</a>) costa <b>${eur(diff, 0)} in meno</b>` : badge("PIÙ CONVENIENTE", "best")}</div>
-    <button class="btn sec mini" data-vedi="${o.id}" style="margin-top:6px">Vedi le 12 bollette ›</button></div>`;
+  return boxMercato(p.r, calcolaClassifica(o.fornitura).lista, { titolo: "Com'è messa questa offerta", chi: "Questa" })
+    + `<button class="btn sec mini" data-vedi="${o.id}" style="margin-top:6px">Vedi le 12 bollette ›</button>`;
+}
+
+/** Confronto di un'offerta (attuale, caricata o di un'altra persona) con tutte quelle aperte a chiunque oggi. */
+function boxMercato(r, lista, { titolo = "Com'è messa la tua offerta", chi = "La tua", link = true, suo = false } = {}) {
+  const altre = lista.filter((x) => !x.offerta.mia && x !== r && !riservataGruppo(x.offerta));
+  const m = posizioneMercato(r.centrale, altre.map((x) => x.centrale), S.avvisi?.soglia || 30);
+  if (!m) return "";
+  const o = r.offerta, gas = o.forn === "GAS", un = gas ? "Smc" : "kWh", best = altre[0], conRai = !gas && !suo && S.utenza.luce.canoneRai;
+  const pz = (x) => (gas ? x.prezzoGas : x.prezzoEnergia), fx = (x) => quotaFissaAnno(x.offerta);
+  const dati = (x) => ({ prezzo: pz(x), fissa: fx(x), consumo: x.consumo });
+  const ESITO = { ottima: ["Ottima", "tra le più economiche"], buona: ["Buona", "meglio della maggior parte"], media: ["Nella media", "né cara né economica"], cara: ["Cara", "la maggior parte costa meno"] };
+  const [tit, sot] = ESITO[m.livello];
+  const causa = m.risparmio >= 1 ? causaDifferenza(dati(r), dati(best), o.forn) : null;
+  const tipo = altre.find((x) => eVariabile(x.offerta) === eVariabile(o));
+  const nome = (x) => `${h(x.offerta.venditore)}, ${h(nomeBello(x.offerta.nome))}`;
+  const col = (t, tot, prezzo, fissa, cls = "") => `<tr class="${cls}"><th scope="row">${t}</th><td>${eur(tot, 0)}</td><td>${prezzo != null ? nf(prezzo, 3) : "—"}</td><td>${eur(fissa / 12, 2)}</td></tr>`;
+  const b = m.barra;
+  return `<section class="mercato m-${m.livello}"><h3>${titolo}</h3>
+    <div class="m-esito"><b>${tit}</b><span>${sot}</span></div>
+    <p>${m.menoCare === 0 ? `Nessuna delle ${nf(m.n, 0)} offerte sul mercato costa meno.` : `Su ${nf(m.n, 0)} offerte, <b>${nf(m.menoCare, 0)} ${m.menoCare === 1 ? "costa" : "costano"} meno</b> e ${nf(m.piuCare, 0)} ${m.piuCare === 1 ? "costa" : "costano"} di più.`}</p>
+    <div class="m-barra" role="img" aria-label="Da ${eur(m.min, 0)} a ${eur(m.max, 0)} l'anno; ${chi.toLowerCase()} ${eur(r.centrale, 0)}">
+      <div class="m-io" style="left:${b.io.toFixed(1)}%"><span class="${b.io < 15 ? "sx" : b.io > 85 ? "dx" : ""}">${chi} ${eur(r.centrale, 0)}</span></div>
+      <div class="m-zone"><i style="width:${b.t1.toFixed(1)}%"></i><i style="width:${(b.t2 - b.t1).toFixed(1)}%"></i><i style="flex:1"></i></div>
+      <div class="m-sotto"><span>${m.menoCare === 0 ? "La migliore delle altre" : "Più economica"}<b>${eur(m.min, 0)}</b></span><span>Le più care<b>oltre ${eur(m.max, 0)}</b></span></div></div>
+    <table class="m-tab"><thead><tr><th></th><th>All'anno</th><th>€/${un}</th><th>Fisso al mese</th></tr></thead><tbody>
+      ${col(chi, r.centrale, pz(r), fx(r), "io")}
+      ${col(m.menoCare === 0 ? "La migliore delle altre" : "La più economica", best.centrale, pz(best), fx(best))}
+      ${col("Metà classifica", m.meta, mediana(altre.map(pz)), mediana(altre.map(fx)))}</tbody></table>
+    ${m.risparmio >= 1 ? `<p>Con la più economica (${link ? `<a href="#" data-det="${h(best.offerta.id)}">${nome(best)}</a>` : nome(best)}, prezzo ${eVariabile(best.offerta) ? "variabile" : "fisso"}) ${suo ? "risparmierebbe" : "risparmi"} <b>${eur(m.risparmio, 0)} l'anno</b>, cioè ${eur(m.risparmio / 12, 2)} al mese.${causa ? ` La differenza la fa ${causa}.` : ""}</p>` : ""}
+    ${tipo && tipo !== best && r.centrale - tipo.centrale >= 1 ? `<p>Restando sul prezzo ${eVariabile(o) ? "variabile" : "fisso"}, la più economica è ${link ? `<a href="#" data-det="${h(tipo.offerta.id)}">${nome(tipo)}</a>` : nome(tipo)}: <b>${eur(r.centrale - tipo.centrale, 0)} in meno</b>.</p>` : ""}
+    <p class="mut small">Prossimi 12 mesi con gli stessi consumi per tutte, IVA e sconti compresi nel totale (prezzo e fisso sono senza IVA)${conRai ? ", canone RAI incluso" : ", senza canone RAI"}. Prezzi del Portale Offerte ARERA del ${dataIt(S.catalogo.data)}; escluse le convenzioni riservate.</p></section>`;
 }
 
 function nuovaCte(fornitura) {
