@@ -1613,7 +1613,7 @@ function boxMercato(r, lista, { titolo = "Com'è messa la tua offerta", chi = "L
   const ESITO = { ottima: ["Ottima", "tra le più economiche"], buona: ["Buona", "meglio della maggior parte"], media: ["Nella media", "né cara né economica"], cara: ["Cara", "la maggior parte costa meno"] };
   const [tit, sot] = ESITO[m.livello];
   const causa = m.risparmio >= 1 ? causaDifferenza(dati(r), dati(best), o.forn) : null;
-  const sconto = m.risparmio >= 1 ? best.sp?.totApplicati || 0 : 0, senza = m.risparmio - sconto;
+  const sconto = m.risparmio >= 1 ? (best.sp?.applicati || []).reduce((t, x) => t + x.totale * (x.iva ? 1.1 : 1), 0) : 0, senza = m.risparmio - sconto;
   const tipo = altre.find((x) => eVariabile(x.offerta) === eVariabile(o));
   const nome = (x) => `${h(x.offerta.venditore)}, ${h(nomeBello(x.offerta.nome))}`;
   const col = (t, tot, prezzo, fissa, cls = "") => `<tr class="${cls}"><th scope="row">${t}</th><td>${eur(tot, 0)}</td><td>${prezzo != null ? nf(prezzo, 3) : "—"}</td><td>${eur(fissa / 12, 2)}</td></tr>`;
@@ -1629,7 +1629,7 @@ function boxMercato(r, lista, { titolo = "Com'è messa la tua offerta", chi = "L
       ${col(chi, r.centrale, pz(r), fx(r), "io")}
       ${col(m.menoCare === 0 ? "La migliore delle altre" : "La più economica", best.centrale, pz(best), fx(best))}
       ${col("Metà classifica", m.meta, mediana(altre.map(pz)), mediana(altre.map(fx)))}</tbody></table>
-    ${m.risparmio >= 1 ? `<p>Con la più economica (${link ? `<a href="#" data-det="${h(best.offerta.id)}">${nome(best)}</a>` : nome(best)}, prezzo ${eVariabile(best.offerta) ? "variabile" : "fisso"}) ${suo ? "risparmierebbe" : "risparmi"} <b>${eur(m.risparmio, 0)} l'anno</b>, cioè ${eur(m.risparmio / 12, 2)} al mese.${sconto > 1 ? ` Nel conto ci sono ${eur(sconto, 0)} di sconti${senza < 1 ? `: senza, costerebbe ${eur(-senza, 0)} in più della ${suo ? "sua" : chi === "Questa" ? "offerta caricata" : "tua"}` : ""}.` : causa ? ` La differenza la fa ${causa}.` : ""}</p>` : ""}
+    ${m.risparmio >= 1 ? `<p>Con la più economica (${link ? `<a href="#" data-det="${h(best.offerta.id)}">${nome(best)}</a>` : nome(best)}, prezzo ${eVariabile(best.offerta) ? "variabile" : "fisso"}) ${suo ? "risparmierebbe" : "risparmi"} <b>${eur(m.risparmio, 0)} l'anno</b>, cioè ${eur(m.risparmio / 12, 2)} al mese.${sconto > 1 ? ` Nel conto ci sono circa ${eur(sconto, 0)} di sconti${senza < 1 ? `: senza, costerebbe circa ${eur(-senza, 0)} in più della ${suo ? "sua" : chi === "Questa" ? "offerta caricata" : "tua"}` : ""}.` : causa ? ` La differenza la fa ${causa}.` : ""}</p>` : ""}
     ${tipo && tipo !== best && r.centrale - tipo.centrale >= 1 ? `<p>Restando sul prezzo ${eVariabile(o) ? "variabile" : "fisso"}, la più economica è ${link ? `<a href="#" data-det="${h(tipo.offerta.id)}">${nome(tipo)}</a>` : nome(tipo)}: <b>${eur(r.centrale - tipo.centrale, 0)} in meno</b>.</p>` : ""}
     <p class="mut small">Prossimi 12 mesi con gli stessi consumi per tutte, IVA e sconti compresi nel totale (prezzo e fisso sono senza IVA)${conRai ? ", canone RAI incluso" : ", senza canone RAI"}. Prezzi del Portale Offerte ARERA del ${dataIt(S.catalogo.data)}; escluse le convenzioni riservate.</p></section>`;
 }
