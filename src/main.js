@@ -33,7 +33,11 @@ pdfjs.GlobalWorkerOptions.workerSrc = "lib/pdf.worker.min.mjs";
 // ------------------------------------------------------------------ stato
 const LS = {
   get(k, d) { try { const v = localStorage.getItem("sb_" + k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("sb_" + k, JSON.stringify(v)); } catch { /* spazio pieno */ } },
+  // "_calc" è un calcolo rifatto al volo: salvarlo riempiva la memoria e faceva sparire le bollette nuove
+  set(k, v) {
+    try { localStorage.setItem("sb_" + k, JSON.stringify(v, (c, x) => (c === "_calc" ? undefined : x))); return true; }
+    catch (e) { console.error("salvataggio", k, e); return false; }
+  },
 };
 const oggi = () => new Date();
 const oggiIso = () => isoGiorno(oggi());
@@ -87,7 +91,7 @@ if (bolletteFinte.length) {
   LS.set("bollette", S.bollette); LS.set("utenza", S.utenza);
   setTimeout(() => toast(`Ho tolto ${bolletteFinte.length > 1 ? "dei contratti letti" : "un contratto letto"} per errore come bolletta. Controlla in Consumi: potenza (ora ${String(S.utenza.luce.potenzaKw).replace(".", ",")} kW), residenza e canone RAI.`, 9000), 1500);
 }
-const salva = () => { LS.set("spesa", S.spesa); LS.set("seguite", S.seguite); LS.set("storico", S.storico); LS.set("notifiche", S.notifiche); LS.set("avvisi", S.avvisi); LS.set("bollette", S.bollette); LS.set("attuale", S.attuale); LS.set("utenza", S.utenza); LS.set("cte", S.cte); LS.set("dati", S.dati); LS.set("auto", S.auto); LS.set("altri", S.altri); };
+const salva = () => { let scritti = true; scritti = LS.set("spesa", S.spesa) && scritti; scritti = LS.set("seguite", S.seguite) && scritti; scritti = LS.set("storico", S.storico) && scritti; scritti = LS.set("notifiche", S.notifiche) && scritti; scritti = LS.set("avvisi", S.avvisi) && scritti; scritti = LS.set("bollette", S.bollette) && scritti; scritti = LS.set("attuale", S.attuale) && scritti; scritti = LS.set("utenza", S.utenza) && scritti; scritti = LS.set("cte", S.cte) && scritti; scritti = LS.set("dati", S.dati) && scritti; scritti = LS.set("auto", S.auto) && scritti; if (!LS.set("altri", S.altri) || !scritti) toast("Memoria piena: l'ultima modifica non è stata salvata. Elimina qualche bolletta o offerta caricata.", 6000); };
 const U = () => ({ ...S.utenza, ingresso: S.utenza.ingresso && S.utenza.ingresso >= ymDi(oggi()) ? S.utenza.ingresso : ingressoTipico() });
 const CTX = () => contesto(S.dati, S.catalogo?.parametri);
 
@@ -1168,7 +1172,12 @@ async function cercaBolletteNelPassato() {
       }
     } catch (e) { console.error(e); }
     es.cercando = false;
-    if (corrente?.fn === vistaBolletteLette) { const y = window.scrollY; vistaBolletteLette(); window.scrollTo(0, y); }
+    if (corrente?.fn === vistaBolletteLette) {
+      const y = window.scrollY, eraAltro = !!$("#bAltro")?.checked;
+      vistaBolletteLette();
+      if (eraAltro) { $("#bAltro").checked = true; $("#bAltro").onchange(); }
+      window.scrollTo(0, y);
+    }
   }
 }
 
@@ -1330,7 +1339,7 @@ function vistaBolletteLette() {
         S.altri = S.altri.filter((x) => !(x.b.pod && x.b.pod === es.b.pod && x.b.dal === es.b.dal));
         S.altri.unshift({ ...rest, det, id: uid(), nome: es.nome?.trim() || `Bolletta ${es.b.venditore || ""} ${es.b.dal ? meseIt(es.b.dal.slice(0, 7)) : ""}`.replace(/\s+/g, " ").trim(), salvata: oggiIso() });
       }
-      salva(); toast("Salvata in «La mia offerta»"); vai("cte"); return;
+      toast("Salvata in Documenti, sotto «Bollette di altre persone»", 4000); salva(); vai("cte"); return;
     }
     salvaTutto(); toast("Bollette salvate"); vai("offerte"); };
 }
@@ -1604,6 +1613,7 @@ function boxMercato(r, lista, { titolo = "Com'è messa la tua offerta", chi = "L
   const ESITO = { ottima: ["Ottima", "tra le più economiche"], buona: ["Buona", "meglio della maggior parte"], media: ["Nella media", "né cara né economica"], cara: ["Cara", "la maggior parte costa meno"] };
   const [tit, sot] = ESITO[m.livello];
   const causa = m.risparmio >= 1 ? causaDifferenza(dati(r), dati(best), o.forn) : null;
+  const sconto = m.risparmio >= 1 ? best.sp?.totApplicati || 0 : 0, senza = m.risparmio - sconto;
   const tipo = altre.find((x) => eVariabile(x.offerta) === eVariabile(o));
   const nome = (x) => `${h(x.offerta.venditore)}, ${h(nomeBello(x.offerta.nome))}`;
   const col = (t, tot, prezzo, fissa, cls = "") => `<tr class="${cls}"><th scope="row">${t}</th><td>${eur(tot, 0)}</td><td>${prezzo != null ? nf(prezzo, 3) : "—"}</td><td>${eur(fissa / 12, 2)}</td></tr>`;
@@ -1619,7 +1629,7 @@ function boxMercato(r, lista, { titolo = "Com'è messa la tua offerta", chi = "L
       ${col(chi, r.centrale, pz(r), fx(r), "io")}
       ${col(m.menoCare === 0 ? "La migliore delle altre" : "La più economica", best.centrale, pz(best), fx(best))}
       ${col("Metà classifica", m.meta, mediana(altre.map(pz)), mediana(altre.map(fx)))}</tbody></table>
-    ${m.risparmio >= 1 ? `<p>Con la più economica (${link ? `<a href="#" data-det="${h(best.offerta.id)}">${nome(best)}</a>` : nome(best)}, prezzo ${eVariabile(best.offerta) ? "variabile" : "fisso"}) ${suo ? "risparmierebbe" : "risparmi"} <b>${eur(m.risparmio, 0)} l'anno</b>, cioè ${eur(m.risparmio / 12, 2)} al mese.${causa ? ` La differenza la fa ${causa}.` : ""}</p>` : ""}
+    ${m.risparmio >= 1 ? `<p>Con la più economica (${link ? `<a href="#" data-det="${h(best.offerta.id)}">${nome(best)}</a>` : nome(best)}, prezzo ${eVariabile(best.offerta) ? "variabile" : "fisso"}) ${suo ? "risparmierebbe" : "risparmi"} <b>${eur(m.risparmio, 0)} l'anno</b>, cioè ${eur(m.risparmio / 12, 2)} al mese.${sconto > 1 ? ` Nel conto ci sono ${eur(sconto, 0)} di sconti${senza < 1 ? `: senza, costerebbe ${eur(-senza, 0)} in più della ${suo ? "sua" : chi === "Questa" ? "offerta caricata" : "tua"}` : ""}.` : causa ? ` La differenza la fa ${causa}.` : ""}</p>` : ""}
     ${tipo && tipo !== best && r.centrale - tipo.centrale >= 1 ? `<p>Restando sul prezzo ${eVariabile(o) ? "variabile" : "fisso"}, la più economica è ${link ? `<a href="#" data-det="${h(tipo.offerta.id)}">${nome(tipo)}</a>` : nome(tipo)}: <b>${eur(r.centrale - tipo.centrale, 0)} in meno</b>.</p>` : ""}
     <p class="mut small">Prossimi 12 mesi con gli stessi consumi per tutte, IVA e sconti compresi nel totale (prezzo e fisso sono senza IVA)${conRai ? ", canone RAI incluso" : ", senza canone RAI"}. Prezzi del Portale Offerte ARERA del ${dataIt(S.catalogo.data)}; escluse le convenzioni riservate.</p></section>`;
 }

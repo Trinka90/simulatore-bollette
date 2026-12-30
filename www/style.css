@@ -307,3 +307,7 @@ button:focus-visible,summary:focus-visible,[role=button]:focus-visible{outline:3
 .m-tab thead th{font-size:12px;font-weight:500;color:var(--mut)}
 .m-tab tbody th{font-weight:500}
 .m-tab .io th,.m-tab .io td{font-weight:700}
+
+/* niente deve essere più largo dello schermo: altrimenti intestazione e menu finiscono fuori vista */
+main{overflow-x:clip;overflow-wrap:break-word}
+table.kv td,table.lista td:first-child,.sez p,.sez li,.card p,.hero p{overflow-wrap:anywhere}
