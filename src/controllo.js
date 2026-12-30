@@ -31,7 +31,7 @@ export function controllaBolletta(det, off) {
       }
       if (!trovato || (f === "F0" && !mono)) continue;
       if (luce && off.perditeIncluse === false) atteso *= 1.1;
-      const pagato = fatturato * (luce && o.perditeSeparate ? 1.1 : 1) + (o.extraKwh || 0);
+      const pagato = fatturato * (luce && o.perditeSeparate ? 1.1 : 1) + (o.extraKwh || 0) + (o.scontoPerditeKwh || 0);
       const diff = pagato - atteso;
       voci.push({ nome: `Prezzo energia${f === "F0" ? "" : " " + f}`, contratto: atteso, bolletta: pagato, unita: un, ok: diff <= Math.max(0.0005, atteso * 0.01), euro: mono ? diff * det.consumo : null });
     }

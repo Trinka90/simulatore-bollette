@@ -160,7 +160,7 @@ const VENDITORI = [["PostePay", "Poste Energia (PostePay)"], ["Poste Energia", "
   ["Optima", "Optima"], ["Axpo", "Axpo"], ["Argos", "Argos"], ["Sinergy", "Sinergy"], ["Vivi Energia", "Vivi Energia"], ["Tate", "Tate"], ["NeN", "NeN"], ["Agsm", "AGSM AIM"]];
 
 function schedaOfferta(t, ff, voci, catalogo, forn) {
-  const codice = /\b(\d{6}[EGD]S[A-Z0-9_]{24})\b/i.exec(t)?.[1]?.toUpperCase() || null;
+  const codice = /\b(\d{6}[EGD][A-Z][FV][A-Z0-9_]{23})\b/i.exec(t)?.[1]?.toUpperCase() || null;
   const sulPortale = codice ? catalogo.find((o) => o.id === codice) : null;
   const stessoVenditore = codice ? catalogo.find((o) => o.id.slice(0, 6) === codice.slice(0, 6)) : null;
   let venditore = sulPortale?.venditore || null;

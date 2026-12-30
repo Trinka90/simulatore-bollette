@@ -14,7 +14,7 @@ import catalogoInternet from "../data/internet.json";
 import { categoria, nomeFornitore, ETICHETTE, recensioni, linkEsterno } from "./fornitori.js";
 import { App } from "@capacitor/app";
 import { confermaAvvio, controllaAggiornamento, VERSIONE_WEB } from "./aggiorna-app.js";
-import { analizzaBolletta, consumiDaBollette } from "./bolletta-pdf.js";
+import { bollettaSTG, analizzaBolletta, consumiDaBollette } from "./bolletta-pdf.js";
 import { offertaDaDettaglio } from "./bolletta-dettaglio.js";
 import { leggiConsumiCsv, ultimi12 } from "./consumi-csv.js";
 import { dataAttivazione, meseSimulazione, attivazioneDaTesto } from "./attivazione.js";
@@ -567,6 +567,8 @@ function eventiBarraRapida() {
 function scadenzaAttuale(forn) {
   const a = S.attuale[forn];
   if (!a) return null;
+  // data scritta in bolletta: è quella giusta, senza bisogno di sapere quando è iniziato il contratto
+  if (a.scade && !a.inizio) { const f = new Date(Date.parse(a.scade) + 864e5); return { mesi: null, inizio: null, scade: a.scade, fine: a.scade.slice(0, 7), mancano: (f - oggi()) / 864e5 }; }
   let mesi = null, inizio = a.inizio || null;
   if (a.tipo === "catalogo") mesi = eVariabile(a.offerta) ? null : a.offerta.durata;
   else if (a.tipo === "cte") {
@@ -628,7 +630,7 @@ const listaPunti = (p) => `<ul class="punti">${p.map((x) => `<li class="${x.tipo
 function rispostaHtml(r, { att, best, resta, risp }) {
   const o = r.offerta, rai = o.forn === "LUCE" && S.utenza.luce.canoneRai, spesa = S.spesa[o.forn], sca = scadenzaAttuale(o.forn);
   let esito = "";
-  if (resta) esito = `<div class="esito fermo"><b>Non ti conviene cambiare</b>${risp > 0 ? `La più economica ti farebbe risparmiare solo ${eur(risp, 0)} l'anno.` : "Oggi nessuna offerta costa meno della tua."}</div>`;
+  if (resta) esito = `<div class="esito fermo"><b>${sca?.fine && sca.mancano < 60 ? "Per ora non ti conviene cambiare" : "Non ti conviene cambiare"}</b>${risp > 0 ? `La più economica ti farebbe risparmiare solo ${eur(risp, 0)} l'anno.` : "Oggi nessuna offerta costa meno della tua."}${sca?.fine && sca.mancano < 60 ? ` Però il tuo prezzo ${sca.mancano < 0 ? "è scaduto" : "scade"} ${sca.scade ? `il ${dataIt(sca.scade)}` : `a ${meseIt(sca.fine)}`}: qui uso quello di oggi, quindi controlla le condizioni di rinnovo e rifai il confronto.` : ""}</div>`;
   else if (att) esito = `<div class="esito"><b>Risparmi ${eur(risp, 0)} l'anno</b>Oggi paghi circa ${eur(att.centrale, 0)} l'anno con ${h(att.offerta.venditore)}, con questa ${eur(r.centrale, 0)}.</div>`;
   else if (spesa) {
     const d = spesa * 12 - r.centrale;
@@ -639,7 +641,7 @@ function rispostaHtml(r, { att, best, resta, risp }) {
     <div class="chi">${h(o.venditore || o.fornitore || "")}</div>
     <div class="cosa">${h(nomeBello(o.nome))}, ${eur(r.centrale, 0)} l'anno${rai ? " con il canone RAI" : ""}</div>
     ${esito}
-    ${listaPunti(resta ? [...(sca?.fine ? [{ tipo: sca.mancano < 60 ? "att" : "ok", t: `Il tuo prezzo è bloccato fino a ${meseIt(sca.fine)}` }] : []), ...puntiChiari(r).filter((x) => x.tipo === "att")] : puntiChiari(r))}
+    ${listaPunti(resta ? [...(sca?.fine ? [{ tipo: sca.mancano < 60 ? "att" : "ok", t: sca.mancano < 0 ? "Il prezzo bloccato è scaduto" : `Il tuo prezzo è bloccato fino ${sca.scade ? `al ${dataIt(sca.scade)}` : `a ${meseIt(sca.fine)}`}` }] : []), ...puntiChiari(r).filter((x) => x.tipo === "att")] : puntiChiari(r))}
     <button class="btn full" data-det="${h(o.id)}">Vedi le 12 bollette</button>
     <button class="btn ghost full" id="perche">Perché questa?</button>
     ${!att && !spesa ? `<form class="spesa" id="fSpesa"><label for="spesaMese">Quanto paghi oggi al mese?</label><div class="spesa-r"><input id="spesaMese" inputmode="decimal" placeholder="Es. 80" autocomplete="off"><button class="btn sec">Calcola risparmio</button></div>
@@ -1149,8 +1151,10 @@ function cercaOffertaDaBolletta(b) {
   return null;
 }
 /** Se il codice non è nel catalogo di oggi, lo cerco nei cataloghi dei mesi passati (un'offerta firmata tempo fa di solito non è più in vendita). */
+/** Nei cataloghi ARERA ci sono solo codici con S (ES, GS, DS): gli altri (EN, GN, EP…) è inutile cercarli nei mesi passati. */
+const codicePubblicato = (c) => /^\d{6}[EGD]S/i.test(c);
 async function cercaBolletteNelPassato() {
-  const daCercare = esitiBollette.filter((es) => !es.illeggibile && es.b.codice && !es.cercato && (!es.offerta || es.offerta.tipo === "bolletta"));
+  const daCercare = esitiBollette.filter((es) => !es.illeggibile && es.b.codice && codicePubblicato(es.b.codice) && !es.cercato && (!es.offerta || es.offerta.tipo === "bolletta"));
   if (!daCercare.length || !nativo()) return;
   for (const es of daCercare) {
     es.cercato = true; es.cercando = true;
@@ -1187,14 +1191,16 @@ $("#fileBolletta").addEventListener("change", async (e) => {
         fasce: an.tipo === "LUCE" && v("F1") != null ? { F1: v("F1"), F2: v("F2") || 0, F3: v("F3") || 0 } : null,
         annuo: v("consumoAnnuo"), potenza: v("potenza"), residente: v("residente"), comune: v("comune"), canone: v("canoneRai") != null,
         uso: v("uso"), totale: v("totale"), spesaAnnua: v("spesaAnnua"), codice: v("codiceOfferta"), nomeOfferta: v("nomeOfferta"), pod: v("pod"),
-        storico: v("storico") || [], medio: v("consumoMedio") || null, venditore: v("venditore"),
-        stg: /tutel[ae]\s+graduali|\bSTG\b/i.test(testo) };
+        storico: v("storico") || [], medio: v("consumoMedio") || null, venditore: v("venditore"), scadenzaPrezzi: v("scadenzaPrezzi") || null,
+        stg: bollettaSTG(testo, v("nomeOfferta")) };
       const det = v("dettaglio") || null;
       let offerta = cercaOffertaDaBolletta(b);
-      if (!offerta && det) {
+      // un'offerta solo dal nome simile, o con un codice diverso dal mio, vale meno dei prezzi scritti in bolletta
+      const incerta = offerta?.tipo === "catalogo" && !/^codice/.test(offerta.come) && (b.codice || /simile/.test(offerta.come));
+      if ((!offerta || incerta) && det) {
         const cte = offertaDaDettaglio(det, b.venditore || "");
         const okPrezzi = cte && (cte.fornitura === "LUCE" ? Object.values(cte.prezzi).every((x) => x > 0) : cte.prezzoSmc > 0);
-        if (okPrezzi) offerta = { tipo: "bolletta", cte: { ...cte, id: uid(), incluso: false, fonte: `bolletta ${f.name}`, nome: `Offerta della bolletta${b.dal ? ` di ${meseIt(b.dal.slice(0, 7))}` : ""}` }, come: "prezzi letti nel dettaglio importi" };
+        if (okPrezzi) offerta = { tipo: "bolletta", cte: { ...cte, id: uid(), incluso: false, fonte: `bolletta ${f.name}`, nome: b.nomeOfferta ? `${b.nomeOfferta} (dalla bolletta)` : `Offerta della bolletta${b.dal ? ` di ${meseIt(b.dal.slice(0, 7))}` : ""}` }, come: det.daScontrino ? "prezzi letti nel box dell'offerta" : "prezzi letti nel dettaglio importi" };
       }
       esitiBollette.push({ file: f.name, b, det, campi: c, avvisi: an.avvisi, offerta });
     } catch (err) { console.error(err); esitiBollette.push({ file: f.name, illeggibile: true, avvisi: [err.message] }); }
@@ -1208,7 +1214,7 @@ $("#fileBolletta").addEventListener("change", async (e) => {
   vistaBolletteLette();
 });
 
-const ETICH_CAMPI = { consumoAnnuo: "Consumo annuo", periodo: "Periodo", consumoPeriodo: "Consumo nel periodo", consumoMedio: "Consumo medio", storico: "Storico dei consumi", F1: "F1", F2: "F2", F3: "F3",
+const ETICH_CAMPI = { consumoAnnuo: "Consumo annuo", periodo: "Periodo", consumoPeriodo: "Consumo nel periodo", consumoMedio: "Consumo medio", scadenzaPrezzi: "Prezzi validi fino al", storico: "Storico dei consumi", F1: "F1", F2: "F2", F3: "F3",
   potenza: "Potenza impegnata", residente: "Residenza", comune: "Comune di fornitura", canoneRai: "Canone RAI", uso: "Uso del gas",
   venditore: "Venditore", totale: "Totale bolletta", spesaAnnua: "Spesa degli ultimi 12 mesi", codiceOfferta: "Codice offerta", nomeOfferta: "Offerta", pod: "POD / PDR" };
 function valoreCampo(k, v, forn) {
@@ -1216,6 +1222,7 @@ function valoreCampo(k, v, forn) {
   if (k === "periodo") return `${dataIt(v.dal)} – ${dataIt(v.al)}`;
   if (k === "consumoMedio") return `${nf(v.q, 2)} ${un} al ${v.per}`;
   if (k === "storico") return `${v.length} periodi (${v.length ? `${meseIt(v[0].dal.slice(0, 7))} – ${meseIt(v.at(-1).al.slice(0, 7))}` : ""})`;
+  if (k === "scadenzaPrezzi") return dataIt(v);
   if (k === "comune") return `${v.nome} (${v.sigla})`;
   if (k === "residente") return v ? "residente" : "non residente";
   if (k === "canoneRai") return v === true ? "presente" : eur(v);
@@ -1238,17 +1245,17 @@ function controlloDi(es) {
 }
 function vistaBolletteLette() {
   $("#titolo").textContent = "Bollette lette";
-  let html = `<p class="small mut" style="margin-top:0">Controlla i dati letti: accanto a ognuno c'è la frase della bolletta da cui l'ho preso.</p>`;
+  let html = `<p class="small mut" style="margin-top:0">Controlla i dati letti. Tocca una riga per vedere il punto della bolletta da cui l'ho presa.</p>`;
   for (const [i, es] of esitiBollette.entries()) {
     if (es.illeggibile) { html += `<div class="card"><b>✕ ${h(es.file)}</b><div class="small mut">${h(es.avvisi?.[0] || "Non riesco a leggere questo PDF.")}</div></div>`; continue; }
     const b = es.b;
-    html += `<section class="sez"><h3>${FORN_NOME[b.forn]} · ${h(es.file)}</h3><table class="lista">${Object.keys(ETICH_CAMPI).filter((k) => es.campi[k]).map((k) =>
-      `<tr><td>${ETICH_CAMPI[k]}<div class="frase">${h(es.campi[k].frase)}</div></td><td class="r num">${h(valoreCampo(k, es.campi[k].valore, b.forn))}</td></tr>`).join("")}</table>
+    html += `<section class="sez"><h3>${FORN_NOME[b.forn]} · ${h(es.file)}</h3>${Object.keys(ETICH_CAMPI).filter((k) => es.campi[k]).map((k) =>
+      `<details class="letto"><summary><span>${ETICH_CAMPI[k]}</span><b>${h(valoreCampo(k, es.campi[k].valore, b.forn))}</b></summary><div class="frase">${h(es.campi[k].frase)}</div></details>`).join("")}
       ${es.avvisi.length ? `<div class="warn small"><ul>${es.avvisi.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}
       <div class="sub-h">La tua offerta attuale</div>
       ${boxControllo(controlloDi(es))}
       ${es.det ? boxCosaPaga(es) : ""}
-      ${es.cercando || (!es.cercato && b.codice && nativo() && (!es.offerta || es.offerta.tipo === "bolletta")) ? `<div class="avviso small"><span class="spin sm"></span> Il codice ${h(b.codice)} non è tra le offerte in vendita oggi: <span data-cerca="${b.id}">lo cerco nei cataloghi dei mesi passati…</span></div>` : ""}
+      ${es.cercando || (!es.cercato && b.codice && codicePubblicato(b.codice) && nativo() && (!es.offerta || es.offerta.tipo === "bolletta")) ? `<div class="avviso small"><span class="spin sm"></span> Il codice ${h(b.codice)} non è tra le offerte in vendita oggi: <span data-cerca="${b.id}">lo cerco nei cataloghi dei mesi passati…</span></div>` : ""}
       ${es.offerta?.tipo === "bolletta" ? `<p class="small">Non trovo l'offerta nel catalogo ARERA${b.codice ? ` (codice ${h(b.codice)})` : " (in queste pagine non c'è il codice offerta)"}, ma l'ho <b>ricostruita dai prezzi della bolletta</b>: la metto in classifica come «la tua offerta». Se hai la CTE caricala per avere anche scadenze e condizioni.</p>`
         : es.offerta ? `<p class="small">✓ Trovata (${h(es.offerta.come)}): <b>${h(es.offerta.tipo === "stg" ? "Servizio a Tutele Graduali" : `${es.offerta.offerta.venditore} — ${es.offerta.offerta.nome}`)}</b>. La metto in classifica come «la tua offerta».</p>`
         : `<p class="small">${b.codice ? `Non trovo l'offerta (codice ${h(b.codice)}) né tra quelle in vendita oggi né nei cataloghi degli ultimi due anni.` : `In questa bolletta non trovo il <b>codice offerta</b> (32 caratteri, di solito nella prima o seconda pagina vicino al nome dell'offerta)${b.nomeOfferta ? ` e il nome «${h(b.nomeOfferta)}» non corrisponde a nessuna offerta in vendita` : ""}.`}
@@ -1301,8 +1308,8 @@ function vistaBolletteLette() {
       if (es.offerta?.tipo === "bolletta") {
         S.cte = S.cte.filter((x) => !(x.fonte === es.offerta.cte.fonte));
         S.cte.push(es.offerta.cte);
-        S.attuale[es.b.forn] = { tipo: "cte", id: es.offerta.cte.id };
-      } else if (es.offerta) S.attuale[es.b.forn] = es.offerta.tipo === "stg" ? { tipo: "stg" } : { tipo: "catalogo", offerta: es.offerta.offerta, codice: es.b.codice };
+        S.attuale[es.b.forn] = { tipo: "cte", id: es.offerta.cte.id, scade: es.b.scadenzaPrezzi };
+      } else if (es.offerta) S.attuale[es.b.forn] = es.offerta.tipo === "stg" ? { tipo: "stg" } : { tipo: "catalogo", offerta: es.offerta.offerta, codice: es.b.codice, scade: es.b.scadenzaPrezzi };
     }
     if ($("#bApplica")?.checked) applicaBolletteAlProfilo();
     salva(); cache.clear();
@@ -1353,7 +1360,7 @@ function boxCosaPaga(es) {
       </ul>
       <details style="margin-top:6px"><summary>Tutte le ${d.righe.length} righe</summary><table class="lista">${d.righe.map((r) =>
         `<tr><td>${h(r.gruppo && !/^Energia/i.test(r.gruppo) ? r.gruppo + " · " : "")}${h(r.descr)}<div class="frase">${r.dal ? meseIt(r.dal.slice(0, 7)) + " · " : ""}${r.prezzo != null ? `${nf(r.prezzo, 6)} ${h(r.unita)}` : ""}${r.quantita != null ? ` × ${h(String(r.quantita))}` : ""}</div></td><td class="r num">${eur(r.totale)}</td></tr>`).join("")}</table></details>
-      <p class="mut" style="margin:6px 0 0">Mancano nome dell'offerta, codice e scadenza? Sono nella prima pagina della bolletta sintetica: caricala intera per averli.</p>
+      ${es.b.codice ? "" : `<p class="mut" style="margin:6px 0 0">Mancano nome dell'offerta, codice e scadenza? Sono nella prima pagina della bolletta sintetica: caricala intera per averli.</p>`}
     </div>`;
 }
 
@@ -1382,7 +1389,7 @@ function calcolaAltro(es) {
   else if (es.offerta?.tipo === "catalogo") mia = es.offerta.offerta;
   else if (es.offerta?.tipo === "stg") { mia = offertaSTG(ctx.E, null); const a = areaSTG(u.comune?.sigla); if (a) { mia.venditore = a.venditore; mia.nome = `Servizio Tutele Graduali D - Area ${a.area} Domestici`; } }
   const f = filtra(S.catalogo?.offerte || [], u, R, oggiIso());
-  const lista = classifica([...f[forn].filter((o) => !richiedeInternet(o) && o.id !== mia?.id), ...(mia ? [{ ...mia, id: "ATT-ALTRO", mia: true }] : [])], u, ctx, 10);
+  const lista = classifica([...f[forn].filter((o) => !richiedeInternet(o) && !riservataGruppo(o) && o.id !== mia?.id), ...(mia ? [{ ...mia, id: "ATT-ALTRO", mia: true }] : [])], u, ctx, 10);
   const pos = lista.findIndex((r) => r.offerta.id === "ATT-ALTRO");
   es._calc = { k, u, annuo, come, lista, pos, rMia: pos >= 0 ? lista[pos] : null, n: lista.length - (pos >= 0 ? 1 : 0) };
   return es._calc;
@@ -1404,6 +1411,7 @@ function confrontoAltraBolletta(es, salvata = false) {
     ${salvata ? "" : `<label class="small">Di chi è? <input data-nome value="${h(es.nome || "")}" placeholder="es. Papà" style="width:150px"></label>`}
     ${piazz}
     <p class="small">Consumo annuo usato: <input data-annuo inputmode="numeric" value="${c.annuo}" style="width:80px"> ${un}/anno <span class="mut">(${h(c.come)})</span>. Comune: ${h(c.u.comune?.nome || "—")}${es.b.comune ? "" : ' <span class="mut">(non è nella bolletta: uso quello del tuo profilo)</span>'}${forn === "LUCE" ? `, ${nf(c.u.luce.potenzaKw)} kW` : ""}.</p>
+    ${es.b.scadenzaPrezzi ? (() => { const gg = (Date.parse(es.b.scadenzaPrezzi) - oggi()) / 864e5; return `<p class="${gg < 60 ? "warn " : ""}small">Prezzo attuale valido fino al <b>${dataIt(es.b.scadenzaPrezzi)}</b>.${gg < 60 ? " Poi può cambiare: il confronto usa quello di oggi, quindi controlla le condizioni di rinnovo." : ""}</p>`; })() : ""}
     <table class="lista">${top.map((r, i) => rigaAltro(r, i, c, es)).join("")}
       ${c.pos >= 5 ? `<tr><td colspan="2" class="mut small">…</td></tr>${rigaAltro(c.rMia, c.pos, c, es)}` : ""}
       ${c.rMia ? "" : `<tr><td colspan="2" class="mut small">Offerta attuale non ricostruibile da questa bolletta: carica la CTE o inserisci i prezzi.</td></tr>`}</table>
