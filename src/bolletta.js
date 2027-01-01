@@ -150,6 +150,11 @@ function indiceLuce(ctx, a, m, scenario, fascia) {
 }
 
 // ------------------------------------------------------------------ calcolo di una bolletta
+/** Segna a quale parte del prezzo appartengono le voci del venditore appena aggiunte (serve a scomporre la spesa). */
+const segna = (r, parte) => { for (const v of r.voci) if (!v.parte && v.gruppo === "vendita") v.parte = typeof parte === "function" ? parte(v) : parte; };
+const aConsumo = (v) => /^(kWh|Smc)$/.test(v.unita);
+const parteComp = (v) => (aConsumo(v) ? "energia" : "fissa");
+const parteReg = (v) => (aConsumo(v) || v.descrizione === NOMI_DISP["13"] ? "disp" : "fissa");
 /**
  * off: offerta normalizzata; per: Periodo; k: mesi dall'attivazione; cons: luce {F1,F2,F3} kWh, gas Smc;
  * u: utenza; annuo: consumo annuo (per gli scaglioni dell'offerta).
@@ -258,6 +263,7 @@ function bollettaLuce(off, per, k, cons, u, annuo, ctx, scenario) {
     if (off.idx.some((i) => i.c !== "01" && i.c !== "08" && i.c !== "12")) note.add("L'offerta usa un indice diverso dal PUN: per la simulazione uso il PUN, come il Portale Offerte.");
   }
 
+  segna(r, "indice"); r.perdite = lambda;
   // componenti del venditore
   for (const c of off.comp) {
     if (facoltativa(c)) { note.add(`Opzione facoltativa non conteggiata: «${c.n}».`); continue; }
@@ -279,6 +285,8 @@ function bollettaLuce(off, per, k, cons, u, annuo, ctx, scenario) {
       }
     }
   }
+
+  segna(r, parteComp);
 
   // dispacciamento dichiarato dall'offerta: valore dell'offerta o parametro del Portale
   const [stato, fonte] = statoParametri(ctx, "LUCE", a, m);
@@ -303,6 +311,8 @@ function bollettaLuce(off, per, k, cons, u, annuo, ctx, scenario) {
     regolate.PPE = ppe * q; add("vendita", "Perequazione PPE", q, "kWh", ppe, regolate.PPE);
     app.push(ap("PPE", ppe, "€/kWh", per.fine <= daIso(ctx.R.ppe.valido_al) ? "REALE" : "SIMULATO", ctx.R.ppe.fonte));
   }
+
+  segna(r, parteReg);
 
   // rete
   add("rete", "Quota fissa", mesi, "mesi", P.sigma1 / 12, P.sigma1 * mesi / 12);
@@ -341,6 +351,7 @@ function bollettaLuce(off, per, k, cons, u, annuo, ctx, scenario) {
   const sc = sconti(off, k, a, m, mesi, q, cons, u, annuo, vendVol, regolate, note);
   for (const s of sc.filter((x) => x.iva)) add("vendita", `Sconto: ${s.nome}`, 1, "", s.importo, s.importo);
 
+  segna(r, "sconto");
   r.energia = vendVol; // prezzo dell'energia (indice e/o prezzo del venditore) con le perdite di rete
   const imponibile = r.voci.reduce((s, v) => s + v.importo, 0);
   add("iva", `IVA ${Math.round(iva * 100)}%`, imponibile, "€", iva, imponibile * iva, null);
@@ -386,6 +397,7 @@ function bollettaGas(off, per, k, smc, u, annuo, ctx, scenario) {
     app.push(pv);
     vendVol += lineare("vendita", `PSV${kc !== 1 ? ` × ${kc}` : ""}`, pv.valore * kc);
   }
+  segna(r, "indice");
   for (const c of off.comp) {
     if (facoltativa(c)) { note.add(`Opzione facoltativa non conteggiata: «${c.n}».`); continue; }
     for (const p of prezziComponente(c, k, a, m, annuo)) {
@@ -395,6 +407,7 @@ function bollettaGas(off, per, k, smc, u, annuo, ctx, scenario) {
       else note.add(`Componente «${c.n}»: unità non gestita, non conteggiata.`);
     }
   }
+  segna(r, parteComp);
   const [stato, fonte] = statoParametri(ctx, "GAS", a, m);
   const regolate = {};
   if (off.reg.includes("09")) { regolate["QVD quota fissa"] = P.qvd_f_d * mesi / 12; fisso("vendita", "QVD quota fissa", P.qvd_f_d); }
@@ -407,6 +420,8 @@ function bollettaGas(off, per, k, smc, u, annuo, ctx, scenario) {
     regolate.CCR = lineare("vendita", "Componente CCR", v);
     app.push(ap("CCR", v, "€/Smc", ccr != null ? "REALE" : "SIMULATO", ccr != null ? R.ccr.fonte : "ultimo trimestre noto mantenuto"));
   }
+
+  segna(r, parteReg);
 
   // rete e oneri (contatore fino a G6, ambito tariffario della regione)
   const SG = R.scaglioni_gas_smc;
@@ -427,6 +442,7 @@ function bollettaGas(off, per, k, smc, u, annuo, ctx, scenario) {
   const scn = sconti(off, k, a, m, mesi, smc, null, u, annuo, vendVol, regolate, note);
   for (const s of scn.filter((x) => x.iva)) push("vendita", `Sconto: ${s.nome}`, 1, "", s.importo, s.importo, io);
 
+  segna(r, "sconto");
   const perAliq = new Map();
   for (const v of r.voci) perAliq.set(v.aliquotaIva, (perAliq.get(v.aliquotaIva) || 0) + v.importo);
   for (const [al, base] of [...perAliq.entries()].sort((x, y) => x[0] - y[0])) push("iva", `IVA ${Math.round(al * 100)}%`, base, "€", al, base * al, null);
