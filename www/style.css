@@ -179,7 +179,8 @@ b.bad,.bad{color:var(--bad)}
 .tab-scroll{overflow-x:auto;margin:0 -4px}
 table.stgtab{min-width:520px;font-size:12.5px}
 table.stgtab td:first-child{min-width:170px}
-table.lista tr[data-det]{cursor:pointer}
+table.lista tr[data-det],table.lista tr[data-altoff]{cursor:pointer}
+.vai{color:var(--pri);font-weight:700}
 
 /* schermata Risparmio */
 .rapida{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:10px 0 4px;display:flex;flex-direction:column;gap:8px}

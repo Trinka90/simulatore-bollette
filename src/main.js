@@ -927,10 +927,13 @@ function schedaOfferta(o) {
       ${linkEsterno(o) ? `<p class="small mut">Il link indicato dal venditore apre <b>${h(linkEsterno(o))}</b>, non ${h(o.sito)}.</p>` : ""}</section>`;
 }
 
-function vistaDettaglio(id, scenario = "centrale") {
-  const o = trovaOfferta(id);
+/** altroId: bolletta di un'altra persona: il dettaglio usa i suoi consumi e confronta con la sua offerta. */
+function vistaDettaglio(id, scenario = "centrale", altroId = null) {
+  const es = altroId ? trovaAltro(altroId) : null, alt = es ? calcolaAltro(es) : null;
+  if (altroId && !alt) { toast("Bolletta non trovata"); return; }
+  const o = alt ? alt.lista.find((r) => r.offerta.id === id)?.offerta : trovaOfferta(id);
   if (!o) { toast("Offerta non trovata"); return; }
-  const u = U(), ctx = CTX();
+  const u = alt ? alt.u : U(), ctx = CTX();
   const scen = eVariabile(o) ? ["basso", "centrale", "alto"] : ["centrale"];
   const ris = Object.fromEntries(scen.map((s) => [s, simulaOfferta(o, u, ctx, s)]));
   const mesi = ris[scenario];
@@ -941,18 +944,18 @@ function vistaDettaglio(id, scenario = "centrale") {
   const avvisi = [...new Set(mesi.flatMap((m) => m.risultato.avvisi))].filter((x) => !/^Sconto/.test(x));
   $("#titolo").textContent = "Dettaglio offerta";
   const cp = condizioniParticolari(o, u);
-  const R = calcolaClassifica(o.forn), pos = R.lista.findIndex((r) => r.offerta.id === o.id), best = R.lista.find((r) => !r.offerta.mia);
+  const R = alt ? { lista: alt.lista } : calcolaClassifica(o.forn), pos = R.lista.findIndex((r) => r.offerta.id === o.id), best = R.lista.find((r) => !r.offerta.mia);
   const rec = recensioni(o);
   const icona = { piu: "✓", attenzione: "⚠", info: "ℹ" };
   let html = `<button class="btn ghost" id="indietro">‹ Indietro</button>
     <section class="hero"><div class="vend">${h(o.venditore || "")} ${badgeFornitore(o)}</div><h2>${h(nomeBello(o.nome))}</h2>
       <div class="big-tot">${eur(tot / 12, 0)}<span> al mese in media · ${eur(tot, 0)} all'anno</span></div>
-      ${(() => { const a = R.lista.find((r) => r.offerta.attuale); if (!a || o.attuale) return ""; const d = a.centrale - tot;
-        return `<div class="conf"><span>rispetto alla tua offerta attuale (${eur(a.centrale / 12, 0)}/mese)</span><b class="${d > 0 ? "ok" : "bad"}">${d > 0 ? "risparmi " + eur(d, 0) : "spendi " + eur(-d, 0) + " in più"} all'anno</b></div>`; })()}
+      ${alt ? `<div class="small mut">Calcolata con i consumi di ${h(nomeAltro(es))}: ${nf(alt.annuo, 0)} ${unita}/anno${o.forn === "LUCE" ? `, ${nf(u.luce.potenzaKw)} kW` : ""}</div>` : ""}${(() => { const a = alt ? alt.rMia : R.lista.find((r) => r.offerta.attuale); if (!a || o.attuale || a.offerta.id === id) return ""; const d = a.centrale - tot;
+        return `<div class="conf"><span>rispetto ${alt ? "alla sua" : "alla tua"} offerta attuale (${eur(a.centrale / 12, 0)}/mese)</span><b class="${d > 0 ? "ok" : "bad"}">${d > 0 ? (alt ? "risparmia " : "risparmi ") + eur(d, 0) : (alt ? "spende " : "spendi ") + eur(-d, 0) + " in più"} all'anno</b></div>`; })()}
       <div class="small mut">${eVariabile(o) ? "Prezzo variabile" : "Prezzo fisso"} · ${nf((tot - altro) / cons, 3)} €/${unita} tutto compreso${pos >= 0 ? ` · ${pos + 1}° su ${R.lista.length}` : ""}${best && pos > 0 && !o.mia ? ` · +${eur(R.lista[pos].centrale - best.centrale, 0)} rispetto alla migliore` : ""}</div>
       ${o.forn === "LUCE" && !o.stg ? (() => { const st = statoPerdite(o), pe = mesi.reduce((a, m) => a + (m.risultato.energia || 0), 0) / cons;
         return st ? `<div class="small" style="margin-top:6px">Prezzo dell'energia con le perdite di rete: <b>${nf(pe, 4)} €/kWh</b>. <span class="${st.chiave === "non-dichiarate" ? "bad" : "mut"}">${h(st.testo)}</span></div>` : ""; })() : ""}
-      ${o.forn === "LUCE" && !o.stg && rifSTG() ? (() => { const st = rifSTG(); const sg = soglie(curva(o, st.offerta, u, ctx)); return `<div class="conf"><span>rispetto a STG ${h(gestoreSTG())} (${eur(st.centrale, 0)}/anno)</span><b class="${tot < st.centrale ? "ok" : "bad"}">${tot < st.centrale ? "risparmi " + eur(st.centrale - tot, 0) + "/anno" : "costa " + eur(tot - st.centrale, 0) + " in più"}</b></div>
+      ${o.forn === "LUCE" && !o.stg && !alt && rifSTG() ? (() => { const st = rifSTG(); const sg = soglie(curva(o, st.offerta, u, ctx)); return `<div class="conf"><span>rispetto a STG ${h(gestoreSTG())} (${eur(st.centrale, 0)}/anno)</span><b class="${tot < st.centrale ? "ok" : "bad"}">${tot < st.centrale ? "risparmi " + eur(st.centrale - tot, 0) + "/anno" : "costa " + eur(tot - st.centrale, 0) + " in più"}</b></div>
         <div class="small mut">Rispetto all'STG ${h(fraseSoglie(sg))} all'anno.</div>`; })() : ""}
       ${scen.length > 1 ? `<div class="seg" style="margin:12px 0 4px">${scen.map((s) => `<button data-sc="${s}" class="${s === scenario ? "on" : ""}">${{ basso: "Mercato in calo", centrale: "Prezzi stabili", alto: "Mercato in rialzo" }[s]}<br><b>${eur(totaleMesi(ris[s]), 0)}</b></button>`).join("")}</div>
         <div class="small mut">Con il prezzo variabile la spesa dipende dal mercato: ecco tre ipotesi.</div>` : ""}
@@ -961,9 +964,9 @@ function vistaDettaglio(id, scenario = "centrale") {
           <div class="small mut">Se è molto diverso dalla stima, controlla i consumi nel profilo: la bolletta riguarda consumi e prezzi passati.</div>` : ""; })() : ""}
     </section>
     ${(() => { if (o.mia) return ""; const a2 = secondoAnno(o, u, ctx, tot); if (scenario !== "centrale" || a2.aumento <= 12) return ""; return `<div class="warn"><b>Dal secondo anno circa ${eur(a2.totale / 12, 0)} al mese</b> (${eur(a2.totale, 0)} l'anno, +${eur(a2.aumento, 0)}): finiscono gli sconti iniziali.${a2.bloccato ? "" : " A parità di prezzo dell'energia: il venditore può cambiarlo."}</div>`; })()}
-    <section class="sez"><h3>Dal prezzo pubblicato alla bolletta</h3>${boxPrezzi(o, mesi)}</section>
+    <section class="sez"><h3>Dal prezzo pubblicato alla bolletta</h3>${boxPrezzi(o, mesi, { kw: u.luce.potenzaKw })}</section>
     ${graficoMesi(mesi, unita)}
-    ${o.mia ? "" : `<button class="btn ${S.seguite.some((x) => x.id === o.id) ? "" : "sec"} full" id="segui">${S.seguite.some((x) => x.id === o.id) ? "★ Sott'occhio (tocca per togliere)" : "☆ Tienila sott'occhio: avvisami se cambia"}</button>`}
+    ${o.mia || alt ? "" : `<button class="btn ${S.seguite.some((x) => x.id === o.id) ? "" : "sec"} full" id="segui">${S.seguite.some((x) => x.id === o.id) ? "★ Sott'occhio (tocca per togliere)" : "☆ Tienila sott'occhio: avvisami se cambia"}</button>`}
     <section class="sez"><h3>In breve</h3>
       ${cp.length ? `<ul class="breve">${cp.map((c) => `<li class="${c.tipo}"><span class="ic">${icona[c.tipo]}</span><div><b>${h(c.breve)}</b><div class="small">${h(c.testo)}</div></div></li>`).join("")}</ul>`
         : `<p class="small mut">${o.mia ? "Per la tua CTE controlla sconti e penali sul documento." : "Nessuno sconto, vincolo o condizione particolare dichiarati al Portale."}</p>`}
@@ -978,7 +981,7 @@ function vistaDettaglio(id, scenario = "centrale") {
         Hai 14 giorni per ripensarci dopo la firma. Se un venditore smette di operare, la fornitura non si interrompe: passi in automatico a un servizio di ultima istanza finché non scegli un altro fornitore.</p>
         <p>Quello che cambia è il servizio: assistenza, puntualità e chiarezza delle bollette, gestione dei conguagli e delle nuove condizioni a scadenza. Per questo conviene leggere le recensioni recenti, verificare che il venditore abbia un numero e una sede raggiungibili, e conservare la CTE firmata.</p></details>`}
     </section>`}
-    ${o.stg ? "" : `<details class="sez"><summary><b>Se la scegli: quando partirebbe</b></summary>${boxAttivazione(o, u).replace(/^<section class="sez">/, "").replace(/<\/section>$/, "")}</details>`}
+    ${o.stg || alt ? "" : `<details class="sez"><summary><b>Se la scegli: quando partirebbe</b></summary>${boxAttivazione(o, u).replace(/^<section class="sez">/, "").replace(/<\/section>$/, "")}</details>`}
     <nav class="jump"><a href="#s-sconti">Sconti e penali</a><a href="#s-prezzi">Prezzi</a><a href="#s-info">Condizioni</a><a href="#s-calc">Bolletta su misura</a><a href="#s-mesi">12 bollette</a></nav>`;
   if (avvisi.length) html += `<div class="warn small"><b>Da sapere</b><ul>${avvisi.map((x) => `<li>${h(x)}</li>`).join("")}</ul></div>`;
   html += sezioneScontiPenali(o, sp);
@@ -1001,18 +1004,18 @@ function vistaDettaglio(id, scenario = "centrale") {
   window.scrollTo(0, 0);
   const d = new Date(`${u.ingresso}-01T00:00:00Z`); const f = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
   $("#bAl").value = f.toISOString().slice(0, 10);
-  $("#segui") && ($("#segui").onclick = () => { segui(o); toast(S.seguite.some((x) => x.id === o.id) ? "Ti avviso se cambia prezzo o scade" : "Non segui più questa offerta"); vistaDettaglio(id, scenario); });
+  $("#segui") && ($("#segui").onclick = () => { segui(o); toast(S.seguite.some((x) => x.id === o.id) ? "Ti avviso se cambia prezzo o scade" : "Non segui più questa offerta"); vistaDettaglio(id, scenario, altroId); });
   $("#indietro").onclick = () => vai(o.mia && !o.stg ? "cte" : S.daInternet ? "internet" : "offerte");
   S.daInternet = false;
   $("#boxNet") && ($("#boxNet").onclick = () => vai("internet"));
   $$("[data-net]").forEach((b) => (b.onclick = () => vistaDettaglioInternet(b.dataset.net)));
   $$(".jump a").forEach((a) => (a.onclick = (e) => { e.preventDefault(); $(a.getAttribute("href")).scrollIntoView({ behavior: "smooth", block: "start" }); }));
   $$(".vaiProf").forEach((a) => (a.onclick = (e) => { e.preventDefault(); vai("profilo"); }));
-  $$("[data-sc]").forEach((b) => (b.onclick = () => vistaDettaglio(id, b.dataset.sc)));
+  $$("[data-sc]").forEach((b) => (b.onclick = () => vistaDettaglio(id, b.dataset.sc, altroId)));
   $$("[data-mese]").forEach((b) => (b.onclick = () => { const d = $("#m-" + b.dataset.mese); d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }));
-  $("#aFirma") && ($("#aFirma").onchange = (e) => { S.firma = e.target.value || null; vistaDettaglio(id, scenario); });
-  $("#aAnt") && ($("#aAnt").onchange = (e) => { S.anticipata = e.target.checked; vistaDettaglio(id, scenario); });
-  $("#aUsa") && ($("#aUsa").onclick = () => { S.utenza.ingresso = $("#aUsa").dataset.mese; salva(); cache.clear(); toast(`Simulazione dal ${meseIt(S.utenza.ingresso)}`); vistaDettaglio(id, scenario); });
+  $("#aFirma") && ($("#aFirma").onchange = (e) => { S.firma = e.target.value || null; vistaDettaglio(id, scenario, altroId); });
+  $("#aAnt") && ($("#aAnt").onchange = (e) => { S.anticipata = e.target.checked; vistaDettaglio(id, scenario, altroId); });
+  $("#aUsa") && ($("#aUsa").onclick = () => { S.utenza.ingresso = $("#aUsa").dataset.mese; salva(); cache.clear(); toast(`Simulazione dal ${meseIt(S.utenza.ingresso)}`); vistaDettaglio(id, scenario, altroId); });
   $("#pdfBoll").onclick = () => esegui(() => pdfBollette(o, ris, scenario, u, S.dati), "bollette");
   $("#bCalc").onclick = () => {
     const dal = $("#bDal").value, al = $("#bAl").value;
@@ -1176,9 +1179,8 @@ async function cercaBolletteNelPassato() {
     } catch (e) { console.error(e); }
     es.cercando = false;
     if (corrente?.fn === vistaBolletteLette) {
-      const y = window.scrollY, eraAltro = !!$("#bAltro")?.checked;
+      const y = window.scrollY;
       vistaBolletteLette();
-      if (eraAltro) { $("#bAltro").checked = true; $("#bAltro").onchange(); }
       window.scrollTo(0, y);
     }
   }
@@ -1299,6 +1301,7 @@ function vistaBolletteLette() {
   const altro = () => !!$("#bAltro")?.checked;
   $("#bAltro") && ($("#bAltro").onchange = () => {
     const on = altro();
+    esitiBollette.altro = on;
     $("#bApplicaRiga").style.display = on ? "none" : "";
     $("#bFine").textContent = on ? "Salva nelle bollette di altre persone" : "Salva e confronta";
     $("#altroBox").innerHTML = on ? valide.map((es, i) => `<div data-altro="${i}">${confrontoAltraBolletta(es)}</div>`).join("") : "";
@@ -1311,6 +1314,7 @@ function vistaBolletteLette() {
     es.annuoAltro = v;
     setTimeout(() => { box.innerHTML = confrontoAltraBolletta(es); legaAltro(); }, 0);
   })); };
+  if (esitiBollette.altro && $("#bAltro")) { $("#bAltro").checked = true; $("#bAltro").onchange(); }
   const salvaTutto = () => {
     if (altro()) return;
     for (const es of valide) {
@@ -1407,20 +1411,22 @@ function calcolaAltro(es) {
   es._calc = { k, u, annuo, come, lista, pos, rMia: pos >= 0 ? lista[pos] : null, n: lista.length - (pos >= 0 ? 1 : 0) };
   return es._calc;
 }
+/** Bolletta di un'altra persona, salvata o appena letta. */
+const trovaAltro = (bid) => S.altri.find((x) => x.b.id === bid) || esitiBollette.find((x) => x.b?.id === bid);
 const nomeAltro = (es) => es.nome?.trim() || "questa persona";
 
 function rigaAltro(r, i, c, es) {
   const io = r === c.rMia, d = c.rMia && !io ? r.centrale - c.rMia.centrale : 0;
-  return `<tr${io ? ' style="background:#e8f2fa"' : ""}><td><b>${i + 1}.</b> ${io ? `📄 <b>Offerta di ${h(nomeAltro(es))}</b><div class="frase">${h(r.offerta.venditore || "")} — ${h(r.offerta.nome || "")}</div>` : `<b>${h(r.offerta.venditore || "")}</b> — ${h(r.offerta.nome || "")}`}</td>
-    <td class="r num">${eur(r.centrale, 0)}${d ? `<div class="frase ${d < 0 ? "ok" : "bad"}">${d < 0 ? "−" : "+"}${eur(Math.abs(d), 0)}</div>` : ""}</td></tr>`;
+  return `<tr data-altoff="${h(r.offerta.id)}" role="button" tabindex="0"${io ? ' style="background:#e8f2fa"' : ""}><td><b>${i + 1}.</b> ${io ? `📄 <b>Offerta di ${h(nomeAltro(es))}</b><div class="frase">${h(r.offerta.venditore || "")} — ${h(r.offerta.nome || "")}</div>` : `<b>${h(r.offerta.venditore || "")}</b> — ${h(r.offerta.nome || "")}`}</td>
+    <td class="r num">${eur(r.centrale, 0)} <span class="vai" aria-hidden="true">›</span>${d ? `<div class="frase ${d < 0 ? "ok" : "bad"}">${d < 0 ? "−" : "+"}${eur(Math.abs(d), 0)}</div>` : ""}</td></tr>`;
 }
 
 /** Riquadro di confronto (nella lettura bollette e nella scheda salvata). */
 function confrontoAltraBolletta(es, salvata = false) {
   const c = calcolaAltro(es), forn = es.b.forn, un = forn === "LUCE" ? "kWh" : "Smc";
   const top = c.lista.slice(0, 5);
-  const piazz = c.rMia ? boxMercato(c.rMia, c.lista, { titolo: "Com'è messa la sua offerta", chi: "La sua", link: false, suo: true, kw: c.u.luce.potenzaKw }) : "";
-  return `<section class="sez"><h3>${forn === "LUCE" ? "💡" : "🔥"} ${salvata ? h(nomeAltro(es)) : `Confronto per ${h(es.file)}`}</h3>
+  const piazz = c.rMia ? boxMercato(c.rMia, c.lista, { titolo: "Com'è messa la sua offerta", chi: "La sua", suo: true, kw: c.u.luce.potenzaKw }) : "";
+  return `<section class="sez" data-altes="${h(es.b.id)}"><h3>${forn === "LUCE" ? "💡" : "🔥"} ${salvata ? h(nomeAltro(es)) : `Confronto per ${h(es.file)}`}</h3>
     ${salvata ? "" : `<label class="small">Di chi è? <input data-nome value="${h(es.nome || "")}" placeholder="es. Papà" style="width:150px"></label>`}
     ${piazz}
     <p class="small">Consumo annuo usato: <input data-annuo inputmode="numeric" value="${c.annuo}" style="width:80px"> ${un}/anno <span class="mut">(${h(c.come)})</span>. Comune: ${h(c.u.comune?.nome || "—")}${es.b.comune ? "" : ' <span class="mut">(non è nella bolletta: uso quello del tuo profilo)</span>'}${forn === "LUCE" ? `, ${nf(c.u.luce.potenzaKw)} kW` : ""}.</p>
@@ -1443,7 +1449,7 @@ function vistaAltro(id, quante = 30) {
   let html = `<button class="btn ghost mini" id="indietroAltro">‹ La mia offerta</button>
     <p class="small mut">${FORN_NOME[es.b.forn]} · ${nf(c.annuo, 0)} ${es.b.forn === "LUCE" ? "kWh" : "Smc"}/anno · ${h(c.u.comune?.nome || "")}. Costi dei prossimi 12 mesi per i consumi di ${h(nomeAltro(es))}; tra parentesi la differenza con la sua offerta.</p>
     ${c.rMia ? `<a href="#" id="vaiPos" class="small">Vai alla sua posizione (${c.pos + 1}°) ›</a>` : ""}
-    <table class="lista">`;
+    <p class="small mut">Tocca un'offerta per vedere prezzi, sconti e condizioni.</p><table class="lista" data-altes="${h(es.b.id)}">`;
   let prec = -1;
   for (const i of idx) { if (i > prec + 1) html += `<tr><td colspan="2" class="mut small">…</td></tr>`; html += rigaAltro(c.lista[i], i, c, es).replace("<tr", `<tr id="alt-${i}"`); prec = i; }
   html += `</table>${quante < c.lista.length ? `<button class="btn sec full" id="altreAltro">Mostra altre 30</button>` : ""}`;
@@ -1656,8 +1662,8 @@ function boxMercato(r, lista, { titolo = "Com'è messa la tua offerta", chi = "L
       ${col(m.menoCare === 0 ? "La migliore delle altre" : "La più economica", best.centrale, pz(best), fx(best), ef(best))}
       ${col("Metà classifica", m.meta, mediana(altre.map(pz)), mediana(altre.map(fx)), mediana(altre.map(ef)))}</tbody></table>
     ${boxPrezzi(o, r.mesi, { aperto: false, kw: kw ?? S.utenza.luce.potenzaKw })}
-    ${m.risparmio >= 1 ? `<p>Con la più economica (${link ? `<a href="#" data-det="${h(best.offerta.id)}">${nome(best)}</a>` : nome(best)}, prezzo ${eVariabile(best.offerta) ? "variabile" : "fisso"}) ${suo ? "risparmierebbe" : "risparmi"} <b>${eur(m.risparmio, 0)} l'anno</b>, cioè ${eur(m.risparmio / 12, 2)} al mese.${sconto > 1 ? ` Nel conto ci sono circa ${eur(sconto, 0)} di sconti${senza < 1 ? `: senza, costerebbe circa ${eur(-senza, 0)} in più della ${suo ? "sua" : chi === "Questa" ? "offerta caricata" : "tua"}` : ""}.` : causa ? ` La differenza la fa ${causa}.` : ""}</p>` : ""}
-    ${tipo && tipo !== best && r.centrale - tipo.centrale >= 1 ? `<p>Restando sul prezzo ${eVariabile(o) ? "variabile" : "fisso"}, la più economica è ${link ? `<a href="#" data-det="${h(tipo.offerta.id)}">${nome(tipo)}</a>` : nome(tipo)}: <b>${eur(r.centrale - tipo.centrale, 0)} in meno</b>.</p>` : ""}
+    ${m.risparmio >= 1 ? `<p>Con la più economica (${link ? `<a href="#" ${suo ? "data-altoff" : "data-det"}="${h(best.offerta.id)}">${nome(best)}</a>` : nome(best)}, prezzo ${eVariabile(best.offerta) ? "variabile" : "fisso"}) ${suo ? "risparmierebbe" : "risparmi"} <b>${eur(m.risparmio, 0)} l'anno</b>, cioè ${eur(m.risparmio / 12, 2)} al mese.${sconto > 1 ? ` Nel conto ci sono circa ${eur(sconto, 0)} di sconti${senza < 1 ? `: senza, costerebbe circa ${eur(-senza, 0)} in più della ${suo ? "sua" : chi === "Questa" ? "offerta caricata" : "tua"}` : ""}.` : causa ? ` La differenza la fa ${causa}.` : ""}</p>` : ""}
+    ${tipo && tipo !== best && r.centrale - tipo.centrale >= 1 ? `<p>Restando sul prezzo ${eVariabile(o) ? "variabile" : "fisso"}, la più economica è ${link ? `<a href="#" ${suo ? "data-altoff" : "data-det"}="${h(tipo.offerta.id)}">${nome(tipo)}</a>` : nome(tipo)}: <b>${eur(r.centrale - tipo.centrale, 0)} in meno</b>.</p>` : ""}
     <p class="mut small">Prossimi 12 mesi con gli stessi consumi per tutte, IVA e sconti compresi nel totale (prezzo e fisso sono senza IVA; «in bolletta» comprende tutto)${conRai ? ", canone RAI incluso" : ", senza canone RAI"}. Prezzi del Portale Offerte ARERA del ${dataIt(S.catalogo.data)}; escluse le convenzioni riservate.</p></section>`;
 }
 
@@ -2555,6 +2561,14 @@ document.addEventListener("click", (e) => {
   e.preventDefault(); e.stopImmediatePropagation();
   indietro();
 }, true);
+// classifica di un'altra persona: ogni offerta apre il dettaglio calcolato con i suoi consumi
+const apriAltro = (e) => {
+  const x = e.target.closest?.("[data-altoff]"), c = x?.closest("[data-altes]");
+  if (!c) return;
+  e.preventDefault(); vistaDettaglio(x.dataset.altoff, "centrale", c.dataset.altes);
+};
+document.addEventListener("click", apriAltro);
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches?.("tr[data-altoff]")) apriAltro(e); });
 // tasto (o gesto) indietro di Android: schermata precedente; dalla schermata iniziale, due volte per uscire
 let ultimoIndietro = 0;
 if (nativo()) Promise.resolve().then(() => App.addListener("backButton", () => {
